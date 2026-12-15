@@ -132,6 +132,7 @@ jobs:
                   # Gone since listing (e.g. evicted or removed by
                   # another run); nothing left to delete.
                   echo "Already deleted: $key"
+                  batch_deleted=$((batch_deleted + 1))
                 else
                   echo "::warning::Failed to delete" \
                     "cache '$key': $delete_out"
