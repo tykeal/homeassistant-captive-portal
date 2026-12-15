@@ -21,7 +21,6 @@ extend-select = ["C901"]
 # commits. Each commit removes the codes it resolves.
 ignore = [
     "BLE001",
-    "PLW1510",
     "S110",
     "TRY002",
     "TRY004",
