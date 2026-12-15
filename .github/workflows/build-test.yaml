@@ -221,6 +221,9 @@ jobs:
         with:
           # yamllint disable-line rule:line-length
           config: 'lfreleng-actions//.github/harden-runner/lfreleng-actions/allow_list.txt@92d676d006ece545f46a3ce022d13c5da01e36a7'  # v0.23.3
+          # Home Assistant musllinux wheel index used by the add-on
+          # Dockerfile (uv sync inside the image build).
+          extra_endpoints: 'wheels.home-assistant.io:443'
       - name: 'Harden runner'
         # yamllint disable-line rule:line-length
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
@@ -285,6 +288,9 @@ jobs:
         with:
           # yamllint disable-line rule:line-length
           config: 'lfreleng-actions//.github/harden-runner/lfreleng-actions/allow_list.txt@92d676d006ece545f46a3ce022d13c5da01e36a7'  # v0.23.3
+          # Home Assistant musllinux wheel index used by the add-on
+          # Dockerfile (uv sync inside the image build).
+          extra_endpoints: 'wheels.home-assistant.io:443'
       - name: 'Harden runner'
         # yamllint disable-line rule:line-length
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
@@ -498,6 +504,9 @@ jobs:
         with:
           # yamllint disable-line rule:line-length
           config: 'lfreleng-actions//.github/harden-runner/lfreleng-actions/allow_list.txt@92d676d006ece545f46a3ce022d13c5da01e36a7'  # v0.23.3
+          # Home Assistant musllinux wheel index used by the add-on
+          # Dockerfile (uv sync inside the image build).
+          extra_endpoints: 'wheels.home-assistant.io:443'
       - name: 'Harden runner'
         # yamllint disable-line rule:line-length
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
