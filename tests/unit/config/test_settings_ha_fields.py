@@ -13,7 +13,6 @@ import pytest
 
 from captive_portal.config.settings import AppSettings
 
-
 # ---------------------------------------------------------------------------
 # ha_base_url defaults
 # ---------------------------------------------------------------------------

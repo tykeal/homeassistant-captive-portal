@@ -6,6 +6,7 @@ Each test has a docstring for interrogate coverage.
 """
 
 from fastapi.testclient import TestClient
+
 from captive_portal.app import create_app
 
 app = create_app()

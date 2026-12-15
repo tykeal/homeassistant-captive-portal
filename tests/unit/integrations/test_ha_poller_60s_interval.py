@@ -4,7 +4,7 @@
 """Test HA poller 60-second interval timing."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -55,7 +55,7 @@ async def test_poller_runs_every_60_seconds(mock_ha_client, mock_rental_service)
 
     async def track_call(*args, **kwargs):  # type: ignore[no-untyped-def]
         """Track polling call timestamps."""
-        call_times.append(datetime.now(timezone.utc))
+        call_times.append(datetime.now(UTC))
 
     mock_rental_service.process_events.side_effect = track_call
 
@@ -71,7 +71,7 @@ async def test_poller_runs_every_60_seconds(mock_ha_client, mock_rental_service)
     # Wait for task to complete
     try:
         await asyncio.wait_for(task, timeout=1.0)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         pass
 
     # Should have 2-3 calls in ~1.3 seconds with 0.5s interval
@@ -84,7 +84,6 @@ async def test_poller_synchronized_batch():
     """Test that all integrations are polled in a synchronized batch."""
     # This will be tested via integration test with multiple integrations
     # Unit test confirms single batch processing
-    pass
 
 
 @pytest.mark.asyncio
@@ -105,15 +104,15 @@ async def test_poller_stop_gracefully(mock_ha_client, mock_rental_service):
     await asyncio.sleep(0.1)
 
     # Stop should complete quickly
-    stop_start = datetime.now(timezone.utc)
+    stop_start = datetime.now(UTC)
     await poller.stop()
 
     # Wait for task to complete with timeout
     try:
         await asyncio.wait_for(task, timeout=1.0)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         pass
 
-    stop_duration = (datetime.now(timezone.utc) - stop_start).total_seconds()
+    stop_duration = (datetime.now(UTC) - stop_start).total_seconds()
 
     assert stop_duration < 2.0  # Should stop within 2 seconds

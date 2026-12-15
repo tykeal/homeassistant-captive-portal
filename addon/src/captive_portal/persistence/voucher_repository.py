@@ -3,7 +3,7 @@
 """Voucher repository implementation."""
 
 from datetime import datetime
-from typing import Any, Optional, cast
+from typing import Any, cast
 
 from sqlmodel import col, select
 
@@ -19,7 +19,7 @@ class VoucherRepository(BaseRepository[Voucher]):
         """Return Voucher model class."""
         return Voucher
 
-    def get_by_code(self, code: str) -> Optional[Voucher]:
+    def get_by_code(self, code: str) -> Voucher | None:
         """Retrieve voucher by code (PK).
 
         Args:
@@ -28,7 +28,7 @@ class VoucherRepository(BaseRepository[Voucher]):
         Returns:
             Voucher instance or None.
         """
-        return cast(Optional[Voucher], self.session.get(Voucher, code))
+        return cast(Voucher | None, self.session.get(Voucher, code))
 
     def find_by_booking_ref(self, booking_ref: str) -> list[Voucher]:
         """Find vouchers by booking reference (case-sensitive).

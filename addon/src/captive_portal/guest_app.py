@@ -13,10 +13,10 @@ This module is the entry point for the guest listener's uvicorn process
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.templating import Jinja2Templates
@@ -25,15 +25,15 @@ from captive_portal._version import __version__
 from captive_portal.api.routes import booking_authorize
 from captive_portal.config.settings import AppSettings
 from captive_portal.guest_debug import DebugLoggingMiddleware as _DebugLoggingMiddleware
-from captive_portal.persistence.database import (
-    create_db_engine,
-    dispose_engine,
-    init_db,
-)
 from captive_portal.guest_routes import (
     configure_guest_middleware,
     mount_guest_static,
     register_guest_routes_and_handlers,
+)
+from captive_portal.persistence.database import (
+    create_db_engine,
+    dispose_engine,
+    init_db,
 )
 
 __all__ = ["_DebugLoggingMiddleware", "create_guest_app", "templates"]
@@ -56,9 +56,9 @@ async def _run_config_migration(settings: AppSettings, engine: Any) -> None:
         settings: Application settings.
         engine: SQLAlchemy engine.
     """
-    from captive_portal.services.config_migration import migrate_yaml_to_db
-
     from sqlmodel import Session
+
+    from captive_portal.services.config_migration import migrate_yaml_to_db
 
     migration_session = Session(engine)
     try:
@@ -123,10 +123,11 @@ def _make_guest_lifespan(
             raise
 
         # Configure Omada controller integration (from DB)
+        from sqlmodel import Session as _Session
+        from sqlmodel import select as _select
+
         from captive_portal.config.omada_config import build_omada_config
         from captive_portal.models.omada_config import OmadaConfig as _OmadaConfig
-
-        from sqlmodel import Session as _Session, select as _select
 
         _omada_sess = _Session(engine)
         try:

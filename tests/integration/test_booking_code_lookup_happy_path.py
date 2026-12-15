@@ -4,7 +4,7 @@
 
 """Integration tests for booking code lookup happy path."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlmodel import Session
@@ -30,7 +30,7 @@ class TestBookingCodeLookupHappyPath:
         db_session.commit()
 
         # Create current event (event_0)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         event = RentalControlEvent(
             integration_id="rental1",
             event_index=0,
@@ -63,7 +63,7 @@ class TestBookingCodeLookupHappyPath:
         db_session.commit()
 
         # Create upcoming event (event_1)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         event = RentalControlEvent(
             integration_id="rental1",
             event_index=1,
@@ -94,7 +94,7 @@ class TestBookingCodeLookupHappyPath:
         db_session.add(config)
         db_session.commit()
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         # Event ending soon, but within grace period
         event = RentalControlEvent(
             integration_id="rental1",
@@ -127,7 +127,7 @@ class TestBookingCodeLookupHappyPath:
         db_session.add(config)
         db_session.commit()
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         expired_event = RentalControlEvent(
             integration_id="rental1",
             event_index=0,

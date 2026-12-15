@@ -3,7 +3,7 @@
 
 """Integration tests for admin extend and revoke grant operations."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -51,8 +51,8 @@ def sample_grant(db_session: Session) -> Any:
     grant = AccessGrant(
         device_id="test-device-1",
         mac="AA:BB:CC:DD:EE:FF",
-        start_utc=datetime.now(timezone.utc),
-        end_utc=datetime.now(timezone.utc) + timedelta(hours=2),
+        start_utc=datetime.now(UTC),
+        end_utc=datetime.now(UTC) + timedelta(hours=2),
         booking_ref="BOOKING123",
     )
     db_session.add(grant)
@@ -73,7 +73,7 @@ class TestAdminExtendRevokeGrant:
 
         original_end = sample_grant.end_utc
         if original_end.tzinfo is None:
-            original_end = original_end.replace(tzinfo=timezone.utc)
+            original_end = original_end.replace(tzinfo=UTC)
         extend_minutes = 60
 
         response = client.post(
@@ -89,7 +89,7 @@ class TestAdminExtendRevokeGrant:
         new_end_str = data["end_utc"].replace("Z", "+00:00")
         new_end = datetime.fromisoformat(new_end_str)
         if new_end.tzinfo is None:
-            new_end = new_end.replace(tzinfo=timezone.utc)
+            new_end = new_end.replace(tzinfo=UTC)
         assert new_end > original_end
 
     def test_extend_grant_not_found(self, authenticated_client: Any) -> None:
@@ -166,8 +166,8 @@ class TestAdminExtendRevokeGrant:
         end_utc_str = data["end_utc"].replace("Z", "+00:00")
         end_utc = datetime.fromisoformat(end_utc_str)
         if end_utc.tzinfo is None:
-            end_utc = end_utc.replace(tzinfo=timezone.utc)
-        assert end_utc <= datetime.now(timezone.utc)
+            end_utc = end_utc.replace(tzinfo=UTC)
+        assert end_utc <= datetime.now(UTC)
 
     def test_revoke_grant_not_found(self, authenticated_client: Any) -> None:
         """Revoking non-existent grant should return 404."""
@@ -193,8 +193,8 @@ class TestAdminExtendRevokeGrant:
         expired_grant = AccessGrant(
             device_id="test-device-expired",
             mac="11:22:33:44:55:66",
-            start_utc=datetime.now(timezone.utc) - timedelta(hours=3),
-            end_utc=datetime.now(timezone.utc) - timedelta(hours=1),
+            start_utc=datetime.now(UTC) - timedelta(hours=3),
+            end_utc=datetime.now(UTC) - timedelta(hours=1),
             booking_ref="EXPIRED123",
         )
         db_session.add(expired_grant)

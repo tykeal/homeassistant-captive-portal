@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -50,12 +50,12 @@ async def test_openapi_authorize_posts_documented_path_without_body() -> None:
 
     result = await adapter.authorize(
         mac="aa:bb:cc:dd:ee:ff",
-        expires_at=datetime.now(timezone.utc),
+        expires_at=datetime.now(UTC),
         gateway_mac="ignored",
         ap_mac="ignored",
     )
 
-    auth_request = [request for request in requests if request.url.path.endswith("/auth")][0]
+    auth_request = next(request for request in requests if request.url.path.endswith("/auth"))
     assert auth_request.url.path == (
         "/openapi/v1/0123456789ab/sites/site-1/hotspot/clients/AA-BB-CC-DD-EE-FF/auth"
     )

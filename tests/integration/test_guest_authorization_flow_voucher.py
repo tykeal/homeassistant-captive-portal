@@ -4,7 +4,7 @@
 
 """Integration tests for guest authorization flow with voucher."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,7 +25,7 @@ class TestGuestAuthorizationFlowVoucher:
         # Create a valid voucher
         voucher = Voucher(
             code="ABCD1234",
-            created_utc=datetime.now(timezone.utc),
+            created_utc=datetime.now(UTC),
             duration_minutes=1440,  # 24 hours
         )
         db_session.add(voucher)
@@ -55,7 +55,7 @@ class TestGuestAuthorizationFlowVoucher:
         """Redirect from detection URL preserves continue parameter."""
         voucher = Voucher(
             code="XYZ789AB",
-            created_utc=datetime.now(timezone.utc),
+            created_utc=datetime.now(UTC),
             duration_minutes=1440,  # 24 hours
         )
         db_session.add(voucher)

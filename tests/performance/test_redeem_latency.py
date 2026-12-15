@@ -85,11 +85,11 @@ async def test_voucher_redemption_latency_l1_50_concurrent(
     p99_index = int(len(latencies_sorted) * 0.99)
     p99 = latencies_sorted[p99_index]
 
-    print(f"\nL1 Benchmark Results ({concurrent_requests} concurrent, {repetitions} runs):")  # noqa: T201
-    print(f"  Samples: {len(latencies)}")  # noqa: T201
-    print(f"  p50: {p50:.2f}ms")  # noqa: T201
-    print(f"  p95: {p95:.2f}ms (target: <=800ms)")  # noqa: T201
-    print(f"  p99: {p99:.2f}ms")  # noqa: T201
+    print(f"\nL1 Benchmark Results ({concurrent_requests} concurrent, {repetitions} runs):")
+    print(f"  Samples: {len(latencies)}")
+    print(f"  p50: {p50:.2f}ms")
+    print(f"  p95: {p95:.2f}ms (target: <=800ms)")
+    print(f"  p99: {p99:.2f}ms")
 
     # Assert against baseline
     assert p95 <= 800.0, f"L1 p95 latency {p95:.2f}ms exceeds 800ms target"
@@ -162,11 +162,11 @@ async def test_voucher_redemption_latency_l2_200_concurrent(
     p99_index = int(len(latencies_sorted) * 0.99)
     p99 = latencies_sorted[p99_index]
 
-    print(f"\nL2 Benchmark Results ({concurrent_requests} concurrent, {repetitions} runs):")  # noqa: T201
-    print(f"  Samples: {len(latencies)}")  # noqa: T201
-    print(f"  p50: {p50:.2f}ms")  # noqa: T201
-    print(f"  p95: {p95:.2f}ms (target: <=900ms)")  # noqa: T201
-    print(f"  p99: {p99:.2f}ms")  # noqa: T201
+    print(f"\nL2 Benchmark Results ({concurrent_requests} concurrent, {repetitions} runs):")
+    print(f"  Samples: {len(latencies)}")
+    print(f"  p50: {p50:.2f}ms")
+    print(f"  p95: {p95:.2f}ms (target: <=900ms)")
+    print(f"  p99: {p99:.2f}ms")
 
     # Assert against baseline
     assert p95 <= 900.0, f"L2 p95 latency {p95:.2f}ms exceeds 900ms target"
@@ -223,11 +223,11 @@ async def test_admin_login_latency_p95(async_client: "AsyncClient") -> None:
     p99_index = int(len(latencies_sorted) * 0.99)
     p99 = latencies_sorted[p99_index]
 
-    print("\nAdmin Login Benchmark Results:")  # noqa: T201
-    print(f"  Samples: {len(latencies)}")  # noqa: T201
-    print(f"  p50: {p50:.2f}ms")  # noqa: T201
-    print(f"  p95: {p95:.2f}ms (target: <=300ms)")  # noqa: T201
-    print(f"  p99: {p99:.2f}ms")  # noqa: T201
+    print("\nAdmin Login Benchmark Results:")
+    print(f"  Samples: {len(latencies)}")
+    print(f"  p50: {p50:.2f}ms")
+    print(f"  p95: {p95:.2f}ms (target: <=300ms)")
+    print(f"  p99: {p99:.2f}ms")
 
     # Assert against baseline
     assert p95 <= 300.0, f"Admin login p95 latency {p95:.2f}ms exceeds 300ms target"

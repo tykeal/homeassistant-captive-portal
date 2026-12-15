@@ -13,7 +13,6 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-
 # ---------------------------------------------------------------------------
 # Error message clarity
 # ---------------------------------------------------------------------------
@@ -80,11 +79,11 @@ class TestErrorMessageClarity:
 class TestThemingConsistency:
     """All guest pages must share the same visual theme."""
 
-    _GUEST_PAGES = [
+    _GUEST_PAGES = (
         "/guest/authorize",
         "/guest/welcome",
         "/guest/error",
-    ]
+    )
 
     def test_all_guest_pages_render_successfully(self, client: TestClient) -> None:
         """Every guest page returns HTTP 200."""

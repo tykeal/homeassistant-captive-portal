@@ -4,7 +4,6 @@
 
 import asyncio
 import logging
-from typing import Optional
 
 from captive_portal.integrations.ha_client import HAClient
 from captive_portal.integrations.rental_control_service import RentalControlService
@@ -45,7 +44,7 @@ class HAPoller:
         self.interval_seconds = interval_seconds
         self.max_backoff_seconds = max_backoff_seconds
         self._running = False
-        self._task: Optional[asyncio.Task] = None  # type: ignore[type-arg]
+        self._task: asyncio.Task | None = None  # type: ignore[type-arg]
         self._error_count = 0
 
     async def start(self) -> None:
@@ -72,14 +71,13 @@ class HAPoller:
                     self.max_backoff_seconds,
                 )
 
-                logger.error(
+                logger.exception(
                     "HA polling error",
                     extra={
                         "error": str(exc),
                         "error_count": self._error_count,
                         "backoff_seconds": backoff,
                     },
-                    exc_info=True,
                 )
 
                 await asyncio.sleep(backoff)

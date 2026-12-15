@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test timezone conversion for Rental Control event timestamps."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -110,7 +110,7 @@ class TestTimezoneAwareConversion:
             12,
             17,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
         assert event.end_utc == datetime(
             2026,
@@ -118,7 +118,7 @@ class TestTimezoneAwareConversion:
             12,
             20,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
 
     @pytest.mark.asyncio
@@ -151,7 +151,7 @@ class TestTimezoneAwareConversion:
             15,
             13,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
         assert event.end_utc == datetime(
             2026,
@@ -159,7 +159,7 @@ class TestTimezoneAwareConversion:
             15,
             15,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
 
     @pytest.mark.asyncio
@@ -192,7 +192,7 @@ class TestTimezoneAwareConversion:
             12,
             17,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
         assert event.end_utc == datetime(
             2026,
@@ -200,7 +200,7 @@ class TestTimezoneAwareConversion:
             12,
             20,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
 
     @pytest.mark.asyncio
@@ -233,7 +233,7 @@ class TestTimezoneAwareConversion:
             12,
             17,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
         assert event.end_utc == datetime(
             2026,
@@ -241,7 +241,7 @@ class TestTimezoneAwareConversion:
             12,
             20,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
 
 
@@ -281,7 +281,7 @@ class TestNaiveDatetimeConversion:
             12,
             17,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
         assert event.end_utc == datetime(
             2026,
@@ -289,7 +289,7 @@ class TestNaiveDatetimeConversion:
             12,
             20,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
 
     @pytest.mark.asyncio
@@ -322,7 +322,7 @@ class TestNaiveDatetimeConversion:
             12,
             17,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
         assert event.end_utc == datetime(
             2026,
@@ -330,7 +330,7 @@ class TestNaiveDatetimeConversion:
             12,
             20,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
 
     @pytest.mark.asyncio
@@ -366,7 +366,7 @@ class TestNaiveDatetimeConversion:
             15,
             13,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
         assert event.end_utc == datetime(
             2026,
@@ -374,7 +374,7 @@ class TestNaiveDatetimeConversion:
             15,
             16,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
 
 
@@ -457,7 +457,7 @@ class TestProcessEventsTimezoneIntegration:
             12,
             17,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
         assert event.end_utc == datetime(
             2026,
@@ -465,7 +465,7 @@ class TestProcessEventsTimezoneIntegration:
             12,
             20,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
 
     @pytest.mark.asyncio
@@ -517,5 +517,5 @@ class TestProcessEventsTimezoneIntegration:
             12,
             17,
             0,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )

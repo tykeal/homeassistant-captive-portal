@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test grant extension logic (US2: Admin manages access grants)."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlmodel import Session
@@ -23,7 +23,7 @@ def _make_grant(
     end_utc: datetime | None = None,
 ) -> AccessGrant:
     """Create and persist a grant for testing."""
-    base = datetime.now(timezone.utc)
+    base = datetime.now(UTC)
     grant = AccessGrant(
         device_id=mac,
         mac=mac,
@@ -59,7 +59,7 @@ class TestGrantServiceExtend:
     async def test_extend_grant_updates_updated_utc(self, db_session: Session) -> None:
         """Extend updates grant.updated_utc to current timestamp."""
         grant = _make_grant(db_session, mac="AA:BB:CC:DD:EE:02")
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         repo = AccessGrantRepository(db_session)
         svc = GrantService(session=db_session, grant_repo=repo)

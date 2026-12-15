@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test Rental Control event syncing from HA sensors."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -16,7 +16,6 @@ from captive_portal.models.ha_integration_config import (
     HAIntegrationConfig,
     IdentifierAttr,
 )
-
 
 # --- Fixtures ---------------------------------------------------------------
 
@@ -268,12 +267,12 @@ class TestProcessEvents:
     async def test_updates_last_sync_on_success(self, integration_config):
         """Successful sync updates last_sync_utc and resets stale_count."""
         integration_config.stale_count = 5
-        service, mock_client, mock_repo = _make_service(
+        service, mock_client, _mock_repo = _make_service(
             configs=[integration_config],
         )
         mock_client.get_all_states = AsyncMock(return_value=[])
 
-        before = datetime.now(timezone.utc)
+        before = datetime.now(UTC)
         await service.process_events()
 
         assert integration_config.last_sync_utc is not None
@@ -301,9 +300,9 @@ class TestProcessEvents:
         mock_client.get_all_states = AsyncMock(return_value=[])
         mock_repo.delete_events_older_than = AsyncMock(return_value=2)
 
-        before = datetime.now(timezone.utc)
+        before = datetime.now(UTC)
         await service.process_events()
-        after = datetime.now(timezone.utc)
+        after = datetime.now(UTC)
 
         mock_repo.delete_events_older_than.assert_awaited_once()
         cutoff = mock_repo.delete_events_older_than.call_args[0][0]

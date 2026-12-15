@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Rental control event repository implementation."""
 
-from datetime import datetime, timezone
-from typing import Any, Optional, cast
+from datetime import UTC, datetime
+from typing import Any, cast
 
 from sqlalchemy import delete as sa_delete
 from sqlmodel import select
@@ -20,7 +20,7 @@ class RentalControlEventRepository(BaseRepository[RentalControlEvent]):
         """Return RentalControlEvent model class."""
         return RentalControlEvent
 
-    def get_by_id(self, event_id: int) -> Optional[RentalControlEvent]:
+    def get_by_id(self, event_id: int) -> RentalControlEvent | None:
         """Retrieve event by ID.
 
         Args:
@@ -29,7 +29,7 @@ class RentalControlEventRepository(BaseRepository[RentalControlEvent]):
         Returns:
             RentalControlEvent instance or None.
         """
-        return cast(Optional[RentalControlEvent], self.session.get(RentalControlEvent, event_id))
+        return cast(RentalControlEvent | None, self.session.get(RentalControlEvent, event_id))
 
     async def upsert(self, event: RentalControlEvent) -> RentalControlEvent:
         """Insert or update event record.
@@ -56,7 +56,7 @@ class RentalControlEventRepository(BaseRepository[RentalControlEvent]):
             existing.start_utc = event.start_utc
             existing.end_utc = event.end_utc
             existing.raw_attributes = event.raw_attributes
-            existing.updated_utc = datetime.now(timezone.utc)
+            existing.updated_utc = datetime.now(UTC)
             self.session.add(existing)
             self.session.flush()
             self.session.refresh(existing)

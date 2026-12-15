@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test cleanup service 7-day retention policy."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -56,7 +56,7 @@ async def test_cleanup_deletes_events_older_than_7_days(mock_event_repo, mock_au
     call_args = mock_event_repo.delete_events_older_than.call_args[0][0]
 
     # Should delete events where end_utc < (now - 7 days)
-    expected_cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+    expected_cutoff = datetime.now(UTC) - timedelta(days=7)
     assert abs((call_args - expected_cutoff).total_seconds()) < 60  # Within 1 min
 
     assert deleted_count == 5
@@ -90,7 +90,6 @@ async def test_cleanup_runs_daily_at_3am():
     """Test that cleanup service can be scheduled for daily 3 AM runs."""
     # This will be tested via integration test with scheduler
     # Unit test confirms cleanup_expired_events logic only
-    pass
 
 
 @pytest.mark.asyncio

@@ -5,13 +5,12 @@ Minimal placeholder consumed by future middleware. Tests will import ROLE_ACTION
 """
 
 from __future__ import annotations
-from typing import Dict, Set
 
 # Stable role names
-ROLES: Set[str] = {"viewer", "operator", "auditor", "admin"}
+ROLES: set[str] = {"viewer", "operator", "auditor", "admin"}
 
 # Action -> roles allowed
-ROLE_ACTIONS: Dict[str, Set[str]] = {
+ROLE_ACTIONS: dict[str, set[str]] = {
     "internal.health.read": {"viewer", "operator", "auditor", "admin"},
     # grant / voucher admins (placeholder endpoints to be wired later)
     "grants.list": {"operator", "auditor", "admin"},

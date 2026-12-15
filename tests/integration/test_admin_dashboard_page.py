@@ -10,7 +10,7 @@ the dashboard page renders correctly with stats and activity feed.
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -24,7 +24,6 @@ from captive_portal.models.audit_log import AuditLog
 from captive_portal.models.ha_integration_config import HAIntegrationConfig
 from captive_portal.models.voucher import Voucher, VoucherStatus
 from captive_portal.security.password_hashing import hash_password
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -109,7 +108,7 @@ def _create_grant(
     end_offset_hours: float = 1,
 ) -> AccessGrant:
     """Persist a grant with time offsets from now."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     grant = AccessGrant(
         device_id=device_id,
         mac=mac,

@@ -4,8 +4,8 @@
 
 from __future__ import annotations
 
-from pydantic import ValidationError
 import pytest
+from pydantic import ValidationError
 
 from captive_portal.models.ha_integration_config import HAIntegrationConfig
 from captive_portal.models.omada_config import OmadaConfig

@@ -11,11 +11,11 @@ Provides counters and histograms for:
 
 import logging
 import time
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
-from typing import Generator
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ class MetricValue:
     value: float
     metric_type: MetricType
     labels: dict[str, str] = field(default_factory=dict)
-    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 class MetricsCollector:

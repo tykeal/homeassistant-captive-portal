@@ -4,8 +4,8 @@
 
 import logging
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
-from typing import Optional, cast, Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -44,12 +44,12 @@ class BookingAuthorizeResponse(BaseModel):
 
 
 # Global engine instance - will be initialized by application startup
-_engine: Optional[Engine] = None
+_engine: Engine | None = None
 
 
 def _aware_utc(value: datetime) -> datetime:
     """Return a timezone-aware UTC datetime."""
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 def set_db_engine(engine: Engine) -> None:
@@ -125,8 +125,8 @@ async def authorize_booking(
         )
 
     # Try to find booking code across all integrations
-    event: Optional[RentalControlEvent] = None
-    matching_integration: Optional[HAIntegrationConfig] = None
+    event: RentalControlEvent | None = None
+    matching_integration: HAIntegrationConfig | None = None
 
     validator = BookingCodeValidator(session)
 
@@ -143,7 +143,7 @@ async def authorize_booking(
         )
 
     # Check if booking is within valid time window
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
 
     start_utc = _aware_utc(event.start_utc)
     end_utc = _aware_utc(event.end_utc)
@@ -166,7 +166,7 @@ async def authorize_booking(
 
     # Check for existing grant (idempotency)
     check_stmt: Any = select(AccessGrant).where(AccessGrant.booking_ref == request.booking_code)
-    existing_grant = cast(Optional[AccessGrant], session.exec(check_stmt).first())
+    existing_grant = cast(AccessGrant | None, session.exec(check_stmt).first())
 
     if existing_grant:
         logger.info(f"Duplicate authorization attempt for booking {request.booking_code}")

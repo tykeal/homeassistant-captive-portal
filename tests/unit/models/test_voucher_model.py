@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test voucher model validation and duration calculations."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -37,7 +37,7 @@ def test_voucher_code_length_bounds() -> None:
 
 def test_voucher_expires_utc_derived() -> None:
     """Voucher expires_utc should be created_utc + duration_minutes."""
-    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
     voucher = Voucher(code="TEST1234", created_utc=now, duration_minutes=60)
     assert voucher.expires_utc == now + timedelta(minutes=60)
 
@@ -90,7 +90,7 @@ def test_voucher_redeemed_count_increments() -> None:
     assert voucher.redeemed_count == 0
     assert voucher.last_redeemed_utc is None
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     voucher.redeemed_count = 1
     voucher.last_redeemed_utc = now
     assert voucher.redeemed_count == 1
@@ -111,7 +111,7 @@ def test_status_changed_utc_field_present() -> None:
 
 def test_status_changed_utc_nullable_datetime() -> None:
     """T001: status_changed_utc accepts Optional[datetime]."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     voucher = Voucher(code="STSCHG0002", duration_minutes=60, status_changed_utc=now)
     assert voucher.status_changed_utc == now
 

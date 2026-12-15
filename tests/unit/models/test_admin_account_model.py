@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test admin account model validation and password handling."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.security.password_hashing import hash_password
@@ -49,10 +49,10 @@ def test_admin_timestamps_utc() -> None:
         email="a@example.com",
         password_hash="hash",
     )
-    assert admin.created_utc.tzinfo == timezone.utc
+    assert admin.created_utc.tzinfo == UTC
     assert admin.last_login_utc is None
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     admin.last_login_utc = now
     assert admin.last_login_utc == now
 

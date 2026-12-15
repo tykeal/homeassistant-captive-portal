@@ -10,7 +10,7 @@ management page renders correctly and PRG flows work end-to-end.
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -21,7 +21,6 @@ from sqlmodel import Session
 from captive_portal.models.admin_user import AdminUser
 from captive_portal.models.voucher import Voucher, VoucherStatus
 from captive_portal.security.password_hashing import hash_password
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -162,7 +161,7 @@ class TestAdminVouchersPage:
             duration_minutes=180,
             redeemed_count=2,
             status=VoucherStatus.ACTIVE,
-            last_redeemed_utc=datetime(2025, 3, 1, 10, 0, tzinfo=timezone.utc),
+            last_redeemed_utc=datetime(2025, 3, 1, 10, 0, tzinfo=UTC),
         )
 
         resp = client.get("/admin/vouchers/")

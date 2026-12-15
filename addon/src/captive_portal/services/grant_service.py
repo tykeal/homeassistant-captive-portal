@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Grant service for access grant lifecycle management."""
 
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlmodel import Session
@@ -30,13 +29,9 @@ def calculate_grant_end_with_grace(booking_end: datetime, grace_minutes: int) ->
 class GrantNotFoundError(Exception):
     """Raised when grant ID not found."""
 
-    pass
-
 
 class GrantOperationError(Exception):
     """Raised when grant operation fails (e.g., revoke on revoked grant)."""
-
-    pass
 
 
 class GrantService:
@@ -45,7 +40,7 @@ class GrantService:
     def __init__(
         self,
         session: Session,
-        grant_repo: Optional[AccessGrantRepository] = None,
+        grant_repo: AccessGrantRepository | None = None,
     ):
         """Initialize grant service.
 
@@ -61,9 +56,9 @@ class GrantService:
         mac: str,
         start_utc: datetime,
         end_utc: datetime,
-        voucher_code: Optional[str] = None,
-        booking_ref: Optional[str] = None,
-        session_token: Optional[str] = None,
+        voucher_code: str | None = None,
+        booking_ref: str | None = None,
+        session_token: str | None = None,
     ) -> AccessGrant:
         """Create access grant with timestamp rounding.
 
@@ -107,7 +102,7 @@ class GrantService:
         self,
         grant_id: UUID,
         additional_minutes: int,
-        current_time: Optional[datetime] = None,
+        current_time: datetime | None = None,
     ) -> AccessGrant:
         """Extend grant duration by adding minutes to end_utc.
 
@@ -128,7 +123,7 @@ class GrantService:
             raise ValueError("additional_minutes must be > 0")
 
         if current_time is None:
-            current_time = datetime.now(timezone.utc)
+            current_time = datetime.now(UTC)
 
         grant = self.grant_repo.get_by_id(grant_id)
         if not grant:
@@ -152,7 +147,7 @@ class GrantService:
     async def revoke(
         self,
         grant_id: UUID,
-        current_time: Optional[datetime] = None,
+        current_time: datetime | None = None,
     ) -> AccessGrant:
         """Revoke access grant (idempotent).
 
@@ -167,7 +162,7 @@ class GrantService:
             GrantNotFoundError: If grant_id not found
         """
         if current_time is None:
-            current_time = datetime.now(timezone.utc)
+            current_time = datetime.now(UTC)
 
         grant = self.grant_repo.get_by_id(grant_id)
         if not grant:

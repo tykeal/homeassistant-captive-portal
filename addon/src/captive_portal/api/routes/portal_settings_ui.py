@@ -4,7 +4,7 @@
 
 from collections.abc import Callable, Coroutine
 from pathlib import Path
-from typing import Annotated, Any, Optional, cast
+from typing import Annotated, Any, cast
 from urllib.parse import quote_plus
 from uuid import UUID
 
@@ -100,7 +100,7 @@ class PortalSettingsForm(BaseModel):
     rate_limit_attempts: int
     rate_limit_window_seconds: int
     success_redirect_url: str
-    redirect_to_original_url: Optional[str] = None
+    redirect_to_original_url: str | None = None
     session_idle_minutes: int = 30
     session_max_hours: int = 8
     guest_external_url: str = ""
@@ -207,7 +207,7 @@ def _get_or_create_portal_config(session: Session) -> PortalConfig:
         Portal configuration row.
     """
     stmt: Any = select(PortalConfig).where(PortalConfig.id == 1)
-    config: Optional[PortalConfig] = session.exec(stmt).first()
+    config: PortalConfig | None = session.exec(stmt).first()
 
     if not config:
         config = PortalConfig(id=1)
@@ -288,7 +288,7 @@ def get_current_admin(request: Request, db: Session = Depends(get_session)) -> A
         )
 
     stmt: Any = select(AdminUser).where(AdminUser.id == request.state.admin_id)
-    admin = cast(Optional[AdminUser], db.exec(stmt).first())
+    admin = cast(AdminUser | None, db.exec(stmt).first())
 
     if not admin:
         raise HTTPException(
@@ -321,7 +321,7 @@ async def get_portal_settings(
 
     # Get singleton config (id=1)
     stmt: Any = select(PortalConfig).where(PortalConfig.id == 1)
-    config: Optional[PortalConfig] = session.exec(stmt).first()
+    config: PortalConfig | None = session.exec(stmt).first()
 
     if not config:
         # Create default config if it doesn't exist

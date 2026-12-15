@@ -3,12 +3,36 @@
 
 [tool.ruff]
 line-length = 100
+target-version = "py312"
+# The add-on package lives under addon/src; tell isort it is first-party.
+src = ["addon/src", "."]
+
+[tool.ruff.format]
+# Ruff 0.17 also formats Python blocks embedded in Markdown. The design
+# docs under specs/ contain illustrative (often partial) snippets, so
+# keep Markdown out of the formatter rather than rewrite historical docs.
+exclude = ["*.md"]
 
 [tool.ruff.lint]
-# Pin the rule set explicitly. Ruff 0.17 expanded its defaults from
-# pycodestyle/Pyflakes to several hundred rules; adopting more rules
-# should be a deliberate change rather than a side effect of an upgrade.
-select = ["E4", "E7", "E9", "F", "C901"]
+# Use Ruff's default rule set (expanded in 0.17) and keep the mccabe
+# complexity check, which is not part of the defaults.
+extend-select = ["C901"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI dependency/parameter markers are declarative defaults that
+# FastAPI inspects rather than evaluated shared state, so B008 does
+# not apply to them.
+extend-immutable-calls = [
+    "fastapi.Body",
+    "fastapi.Cookie",
+    "fastapi.Depends",
+    "fastapi.File",
+    "fastapi.Form",
+    "fastapi.Header",
+    "fastapi.Path",
+    "fastapi.Query",
+    "fastapi.Security",
+]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10

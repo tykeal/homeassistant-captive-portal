@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from captive_portal.controllers.tp_omada.base_client import OmadaClientError
@@ -313,4 +313,4 @@ class OmadaOpenApiAdapter:
         end = record.get("end")
         if not isinstance(end, int) or end <= 0:
             return 0
-        return max(end - int(datetime.now(timezone.utc).timestamp()), 0)
+        return max(end - int(datetime.now(UTC).timestamp()), 0)

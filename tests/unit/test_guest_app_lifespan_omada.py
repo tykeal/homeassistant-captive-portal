@@ -99,9 +99,8 @@ class TestGuestLifespanOmadaNotConfigured:
         from captive_portal.guest_app import create_guest_app
 
         app = create_guest_app(settings=settings)
-        with caplog.at_level(logging.WARNING):
-            with TestClient(app) as client:
-                resp = client.get("/api/live")
+        with caplog.at_level(logging.WARNING), TestClient(app) as client:
+            resp = client.get("/api/live")
 
         assert resp.status_code == 200
         error_records = [

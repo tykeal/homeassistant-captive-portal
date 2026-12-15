@@ -12,6 +12,8 @@ from __future__ import annotations
 import logging
 import re
 
+from cryptography.fernet import InvalidToken
+
 from captive_portal.controllers.tp_omada.adapter_factory import (
     OmadaBackendSelectionError,
     OmadaRuntimeConfig,
@@ -167,7 +169,7 @@ def _decrypt_optional(
         return ""
     try:
         return decrypt_credential(ciphertext)
-    except Exception as exc:
+    except (InvalidToken, ValueError, OSError) as exc:
         logger.error("Failed to decrypt %s: %s", label, exc)
         return None
 

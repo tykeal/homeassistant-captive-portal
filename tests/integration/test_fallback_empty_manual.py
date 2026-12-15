@@ -24,7 +24,6 @@ from captive_portal.models.ha_integration_config import (
     IdentifierAttr,
 )
 
-
 # ── Fixtures ─────────────────────────────────────────────────────────
 
 

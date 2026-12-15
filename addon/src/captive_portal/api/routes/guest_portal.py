@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Generator
 from pathlib import Path
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -15,13 +15,16 @@ from fastapi.templating import Jinja2Templates
 from sqlmodel import Session, select
 
 from captive_portal._version import __version__
+from captive_portal.api.routes.guest_authorization import controller as _controller
+from captive_portal.api.routes.guest_authorization import mac_address as _mac_address
 from captive_portal.api.routes.guest_authorization.context import (
     GuestAuthorizationDependencies,
     GuestOmadaParams,
 )
-from captive_portal.api.routes.guest_authorization import controller as _controller
 from captive_portal.api.routes.guest_authorization.errors import (
     add_security_headers as _add_security_headers,
+)
+from captive_portal.api.routes.guest_authorization.errors import (
     sanitize_error_message as _sanitize_error_message,
 )
 from captive_portal.api.routes.guest_authorization.form import (
@@ -30,7 +33,6 @@ from captive_portal.api.routes.guest_authorization.form import (
     log_get_submission_debug,
     render_authorize_form,
 )
-from captive_portal.api.routes.guest_authorization import mac_address as _mac_address
 from captive_portal.api.routes.guest_authorization.orchestration import (
     GuestGetSubmissionProviders,
     _handle_get_submission,
@@ -78,7 +80,7 @@ def get_audit_service(session: Session = Depends(get_session)) -> AuditService:
 
 def _get_optional_session(
     request: Request,
-) -> Generator[Optional[Session], None, None]:
+) -> Generator[Session | None, None, None]:
     """Yield a database session only for GET form submissions.
 
     Args:
@@ -123,7 +125,7 @@ def get_portal_config_dep(session: Session = Depends(get_session)) -> PortalConf
         HTTPException: If portal configuration cannot be loaded or created.
     """
     stmt: Any = select(PortalConfig).where(PortalConfig.id == 1)
-    config: Optional[PortalConfig] = session.exec(stmt).first()
+    config: PortalConfig | None = session.exec(stmt).first()
 
     if not config:
         try:
@@ -131,7 +133,7 @@ def get_portal_config_dep(session: Session = Depends(get_session)) -> PortalConf
             session.add(config)
             session.commit()
             session.refresh(config)
-        except Exception:
+        except Exception:  # noqa: BLE001 - re-read the row after any failed insert
             session.rollback()
             config = session.exec(stmt).first()
 
@@ -167,20 +169,20 @@ def _get_submission_providers(request: Request) -> GuestGetSubmissionProviders:
 @router.get("/authorize", response_class=HTMLResponse, response_model=None)
 async def show_authorize_form(
     request: Request,
-    client_mac: Annotated[Optional[str], Query(alias="clientMac")] = None,
-    client_ip: Annotated[Optional[str], Query(alias="clientIp")] = None,
-    site: Annotated[Optional[str], Query()] = None,
-    ap_mac: Annotated[Optional[str], Query(alias="apMac")] = None,
-    gateway_mac: Annotated[Optional[str], Query(alias="gatewayMac")] = None,
-    radio_id: Annotated[Optional[str], Query(alias="radioId")] = None,
-    ssid_name: Annotated[Optional[str], Query(alias="ssidName")] = None,
-    vid: Annotated[Optional[str], Query()] = None,
-    t: Annotated[Optional[str], Query()] = None,
-    redirect_url: Annotated[Optional[str], Query(alias="redirectUrl")] = None,
-    continue_url: Annotated[Optional[str], Query(alias="continue")] = None,
-    code: Annotated[Optional[str], Query()] = None,
-    csrf_token: Annotated[Optional[str], Query()] = None,
-    session: Optional[Session] = Depends(_get_optional_session),
+    client_mac: Annotated[str | None, Query(alias="clientMac")] = None,
+    client_ip: Annotated[str | None, Query(alias="clientIp")] = None,
+    site: Annotated[str | None, Query()] = None,
+    ap_mac: Annotated[str | None, Query(alias="apMac")] = None,
+    gateway_mac: Annotated[str | None, Query(alias="gatewayMac")] = None,
+    radio_id: Annotated[str | None, Query(alias="radioId")] = None,
+    ssid_name: Annotated[str | None, Query(alias="ssidName")] = None,
+    vid: Annotated[str | None, Query()] = None,
+    t: Annotated[str | None, Query()] = None,
+    redirect_url: Annotated[str | None, Query(alias="redirectUrl")] = None,
+    continue_url: Annotated[str | None, Query(alias="continue")] = None,
+    code: Annotated[str | None, Query()] = None,
+    csrf_token: Annotated[str | None, Query()] = None,
+    session: Session | None = Depends(_get_optional_session),
 ) -> HTMLResponse | RedirectResponse:
     """Display authorization form or process a GET submission.
 
@@ -250,14 +252,14 @@ async def show_authorize_form(
 async def handle_authorization(
     request: Request,
     code: Annotated[str, Form()],
-    continue_url: Annotated[Optional[str], Form()] = None,
-    client_mac: Annotated[Optional[str], Form()] = None,
-    site: Annotated[Optional[str], Form()] = None,
-    gateway_mac: Annotated[Optional[str], Form()] = None,
-    ap_mac: Annotated[Optional[str], Form()] = None,
-    vid: Annotated[Optional[str], Form()] = None,
-    ssid_name: Annotated[Optional[str], Form()] = None,
-    radio_id: Annotated[Optional[str], Form()] = None,
+    continue_url: Annotated[str | None, Form()] = None,
+    client_mac: Annotated[str | None, Form()] = None,
+    site: Annotated[str | None, Form()] = None,
+    gateway_mac: Annotated[str | None, Form()] = None,
+    ap_mac: Annotated[str | None, Form()] = None,
+    vid: Annotated[str | None, Form()] = None,
+    ssid_name: Annotated[str | None, Form()] = None,
+    radio_id: Annotated[str | None, Form()] = None,
     rate_limiter: RateLimiter = Depends(),
     unified_code_service: UnifiedCodeService = Depends(),
     redirect_validator: RedirectValidator = Depends(),
@@ -347,7 +349,7 @@ async def show_welcome(request: Request) -> HTMLResponse:
 @router.get("/error", response_class=HTMLResponse)
 async def show_error(
     request: Request,
-    message: Annotated[Optional[str], Query()] = None,
+    message: Annotated[str | None, Query()] = None,
 ) -> HTMLResponse:
     """Display guest error page.
 

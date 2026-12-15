@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, cast
 from uuid import uuid4
 
@@ -75,7 +75,7 @@ async def test_audit_service_logs_grant_extension() -> None:
     """Grant extension audit entries include new end timestamps."""
     repo = _AuditRepo()
     service = AuditService(cast(Session, object()), audit_repo=cast(Any, repo))
-    new_end = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    new_end = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     grant_id = uuid4()
 
     entry = await service.log_grant_extended(
@@ -93,7 +93,7 @@ async def test_audit_service_logs_grant_extension() -> None:
 
 def test_get_cache_creates_singleton(monkeypatch: pytest.MonkeyPatch) -> None:
     """The global cache helper lazily creates and reuses its singleton."""
-    import captive_portal.services.cache_service as cache_service
+    from captive_portal.services import cache_service
 
     monkeypatch.setattr(cache_service, "_cache_instance", None)
 
@@ -143,7 +143,7 @@ def test_guest_external_url_rejects_bad_idna_hostname() -> None:
 def test_utc_now_returns_aware_utc_datetime() -> None:
     """utc_now returns a timezone-aware UTC timestamp."""
     now = utc_now()
-    assert now.tzinfo is timezone.utc
+    assert now.tzinfo is UTC
 
 
 @dataclass
@@ -173,7 +173,7 @@ def test_expire_stale_vouchers_skips_unactivated_and_handles_naive() -> None:
     """Voucher expiry skips inactive timers and normalizes naive expirations."""
     session = _FlushSession()
     service = VoucherService(cast(Session, session), voucher_repo=cast(Any, object()))
-    now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     unactivated = _VoucherLike(
         code="UNACT1",
         status=VoucherStatus.ACTIVE,
@@ -310,7 +310,7 @@ async def test_redeem_enforces_max_devices() -> None:
 @pytest.mark.asyncio
 async def test_revoke_normalizes_naive_expiration() -> None:
     """Revoking an expired voucher normalizes naive expiry timestamps."""
-    now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     voucher = Voucher(
         code="EXPIRED1",
         duration_minutes=30,
@@ -415,7 +415,7 @@ async def test_voucher_purge_returns_zero_without_codes() -> None:
 async def test_grant_service_rejects_invalid_create_and_extend() -> None:
     """Grant service validates create windows and extension durations."""
     service = GrantService(cast(Session, object()), grant_repo=cast(Any, object()))
-    now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
     with pytest.raises(ValueError, match="end_utc"):
         await service.create(mac="AA:BB:CC:DD:EE:01", start_utc=now, end_utc=now)
@@ -428,7 +428,7 @@ class _MissingGrantRepo:
 
     def get_by_id(self, _grant_id: Any) -> None:
         """Return no grant for any ID."""
-        return None
+        return
 
 
 @pytest.mark.asyncio
@@ -489,7 +489,7 @@ def test_dashboard_counts_naive_future_voucher() -> None:
     from captive_portal.services.dashboard_service import DashboardService
 
     service = DashboardService(cast(Session, _DashboardSession()))
-    stats = service.get_stats(current_time=datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc))
+    stats = service.get_stats(current_time=datetime(2026, 1, 1, 12, 0, tzinfo=UTC))
 
     assert stats.available_vouchers == 1
 
@@ -525,7 +525,7 @@ class _RevocableVoucherLike:
 @pytest.mark.asyncio
 async def test_revoke_replaces_naive_expiration_tzinfo() -> None:
     """Voucher revoke handles naive expiration values before comparison."""
-    now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     voucher = _RevocableVoucherLike(
         code="NAIVEREVOKE",
         status=VoucherStatus.ACTIVE,
@@ -545,7 +545,7 @@ def test_as_utc_normalizes_naive_and_offset_datetimes() -> None:
     naive = datetime(2026, 1, 1, 12, 0)
     offset = datetime(2026, 1, 1, 7, 0, tzinfo=timezone(timedelta(hours=-5)))
 
-    assert as_utc(naive) == datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
-    assert as_utc(naive).tzinfo is timezone.utc
-    assert as_utc(offset) == datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
-    assert as_utc(offset).tzinfo is timezone.utc
+    assert as_utc(naive) == datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    assert as_utc(naive).tzinfo is UTC
+    assert as_utc(offset) == datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    assert as_utc(offset).tzinfo is UTC

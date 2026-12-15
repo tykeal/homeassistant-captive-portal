@@ -7,9 +7,9 @@ from __future__ import annotations
 import importlib
 import logging
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -29,12 +29,10 @@ from captive_portal.api.routes import (
     portal_settings_ui,
     vouchers_ui,
 )
-from captive_portal.api.routes.guest_authorization import (
-    context as guest_context,
-    controller as guest_controller,
-    form as guest_form,
-    orchestration as guest_orchestration,
-)
+from captive_portal.api.routes.guest_authorization import context as guest_context
+from captive_portal.api.routes.guest_authorization import controller as guest_controller
+from captive_portal.api.routes.guest_authorization import form as guest_form
+from captive_portal.api.routes.guest_authorization import orchestration as guest_orchestration
 from captive_portal.api.routes.vouchers_purge_ui import purge_confirm as _purge_confirm
 from captive_portal.controllers.tp_omada.dependencies import get_omada_adapter
 from captive_portal.controllers.tp_omada.legacy_adapter import OmadaLegacyAdapter
@@ -85,7 +83,7 @@ class _CSRFFail(_CSRFPass):
 class _AuditRecorder:
     """Audit service replacement that records calls in memory."""
 
-    instances: list[_AuditRecorder] = []
+    instances: ClassVar[list[_AuditRecorder]] = []
 
     def __init__(self, session: Session | None = None) -> None:
         """Accept the route's optional session constructor argument."""
@@ -134,7 +132,7 @@ class _NoConfigResult:
 
     def first(self) -> None:
         """Return no portal configuration row."""
-        return None
+        return
 
 
 class _FailingPortalConfigSession:
@@ -274,7 +272,7 @@ def _request(
 
 def _grant(status_value: GrantStatus = GrantStatus.ACTIVE) -> AccessGrant:
     """Create a basic access grant for route tests."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return AccessGrant(
         mac="AA:BB:CC:DD:EE:FF",
         device_id="AA:BB:CC:DD:EE:FF",
@@ -384,9 +382,7 @@ def test_grants_ui_remaining_redirect_branches(
 ) -> None:
     """Grant UI routes cover failed status, CSRF cookie, and controller warnings."""
     _install_admin_overrides(app)
-    assert grants_ui._recompute_status(_grant(GrantStatus.FAILED), datetime.now(timezone.utc)) == (
-        "failed"
-    )
+    assert grants_ui._recompute_status(_grant(GrantStatus.FAILED), datetime.now(UTC)) == ("failed")
 
     client = TestClient(app)
     list_response = client.get("/admin/grants/")
@@ -646,7 +642,7 @@ async def test_integrations_and_settings_remaining_branches(
 
 async def _async_none(*args: Any, **kwargs: Any) -> None:
     """Return None from patched async helpers."""
-    return None
+    return
 
 
 @pytest.mark.asyncio
@@ -704,7 +700,7 @@ async def test_voucher_ui_and_purge_remaining_branches(
         duration_minutes=60,
         status=VoucherStatus.ACTIVE,
         redeemed_count=1,
-        activated_utc=datetime.now(timezone.utc) - timedelta(minutes=5),
+        activated_utc=datetime.now(UTC) - timedelta(minutes=5),
     )
     db_session.add(voucher)
     db_session.commit()

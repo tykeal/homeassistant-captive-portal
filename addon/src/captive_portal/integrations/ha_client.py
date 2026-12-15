@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Home Assistant REST API client."""
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Self
 
 import httpx
 from fastapi import Request
@@ -13,6 +13,10 @@ from captive_portal.integrations.ha_errors import (
     HAServerError,
     HATimeoutError,
 )
+
+
+class HAClientError(Exception):
+    """Raised when a Home Assistant REST API request fails."""
 
 
 class HAClient:
@@ -41,7 +45,7 @@ class HAClient:
             headers={"Authorization": f"Bearer {token}"},
         )
 
-    async def get_entity_state(self, entity_id: str) -> Optional[Dict[str, Any]]:
+    async def get_entity_state(self, entity_id: str) -> dict[str, Any] | None:
         """Retrieve entity state from Home Assistant.
 
         Args:
@@ -51,7 +55,7 @@ class HAClient:
             Entity state dict with attributes, or None if not found
 
         Raises:
-            Exception: On HTTP errors (5xx, connection failures)
+            HAClientError: On HTTP errors (5xx, connection failures)
         """
         url = f"{self.base_url}/states/{entity_id}"
 
@@ -62,13 +66,13 @@ class HAClient:
                 return None
 
             response.raise_for_status()
-            result: Dict[str, Any] = response.json()
+            result: dict[str, Any] = response.json()
             return result
 
         except httpx.HTTPError as exc:
-            raise Exception(f"HA API request failed: {exc}") from exc
+            raise HAClientError(f"HA API request failed: {exc}") from exc
 
-    async def get_all_states(self, timeout: float = 10.0) -> List[Dict[str, Any]]:
+    async def get_all_states(self, timeout: float = 10.0) -> list[dict[str, Any]]:
         """Retrieve all entity states from Home Assistant.
 
         Args:
@@ -102,7 +106,7 @@ class HAClient:
 
             response.raise_for_status()
             try:
-                result: List[Dict[str, Any]] = response.json()
+                result: list[dict[str, Any]] = response.json()
             except (ValueError, TypeError) as exc:
                 raise HAServerError(
                     user_message="Home Assistant returned an invalid response",
@@ -136,7 +140,7 @@ class HAClient:
                 detail=str(exc),
             ) from exc
 
-    async def get_entity_registry(self, timeout: float = 10.0) -> List[Dict[str, Any]]:
+    async def get_entity_registry(self, timeout: float = 10.0) -> list[dict[str, Any]]:
         """Retrieve all entity registry entries from Home Assistant.
 
         Calls the ``/config/entity_registry/list`` endpoint which
@@ -175,7 +179,7 @@ class HAClient:
 
             response.raise_for_status()
             try:
-                result: List[Dict[str, Any]] = response.json()
+                result: list[dict[str, Any]] = response.json()
             except (ValueError, TypeError) as exc:
                 raise HAServerError(
                     user_message="Home Assistant returned an invalid response",
@@ -241,7 +245,7 @@ class HAClient:
 
             response.raise_for_status()
             try:
-                data: Dict[str, Any] = response.json()
+                data: dict[str, Any] = response.json()
             except (ValueError, TypeError) as exc:
                 raise HAServerError(
                     user_message="Home Assistant returned an invalid response",
@@ -279,7 +283,7 @@ class HAClient:
         """Close the HTTP client connection."""
         await self.client.aclose()
 
-    async def __aenter__(self) -> "HAClient":
+    async def __aenter__(self) -> Self:
         """Async context manager entry."""
         return self
 

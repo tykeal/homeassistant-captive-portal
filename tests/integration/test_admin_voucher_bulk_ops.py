@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import urllib.parse
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -58,12 +58,12 @@ def _create_voucher(
     activated_utc: datetime | None = None,
 ) -> Voucher:
     """Persist a voucher for integration testing."""
-    kwargs: dict[str, Any] = dict(
-        code=code,
-        duration_minutes=duration_minutes,
-        status=status,
-        redeemed_count=redeemed_count,
-    )
+    kwargs: dict[str, Any] = {
+        "code": code,
+        "duration_minutes": duration_minutes,
+        "status": status,
+        "redeemed_count": redeemed_count,
+    }
     if created_utc is not None:
         kwargs["created_utc"] = created_utc
     if activated_utc is not None:
@@ -120,7 +120,7 @@ class TestBulkRevokeIntegration:
         """Mix of unused + expired + revoked -> partial success summary."""
         client, csrf = authenticated_client
         codes = ["BLKMIX001", "BLKMIX002", "BLKMIX003"]
-        past = datetime.now(timezone.utc) - timedelta(hours=24)
+        past = datetime.now(UTC) - timedelta(hours=24)
         _create_voucher(db_session, code="BLKMIX001")
         _create_voucher(
             db_session,

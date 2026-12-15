@@ -15,9 +15,8 @@ import shutil
 import socket
 import subprocess
 import time
-from contextlib import closing
-
 from collections.abc import Generator
+from contextlib import closing
 
 import pytest
 
@@ -37,6 +36,7 @@ def _docker_available() -> bool:
             ["docker", "info"],
             capture_output=True,
             timeout=10,
+            check=False,
         )
         return result.returncode == 0
     except (subprocess.TimeoutExpired, OSError):
@@ -83,6 +83,7 @@ class TestAddonDockerBuild:
             capture_output=True,
             text=True,
             timeout=300,
+            check=False,
         )
         assert result.returncode == 0, (
             f"Docker build failed:\nstdout: {result.stdout[-2000:]}\n"
@@ -103,6 +104,7 @@ class TestAddonContainerRun:
             cwd=os.path.abspath(REPO_ROOT),
             capture_output=True,
             timeout=300,
+            check=False,
         )
         if result.returncode != 0:
             pytest.skip("Docker build failed; skipping run tests")
@@ -133,6 +135,7 @@ class TestAddonContainerRun:
             ["docker", "stop", f"cp-test-{host_port}"],
             capture_output=True,
             timeout=15,
+            check=False,
         )
         try:
             proc.wait(timeout=10)
@@ -182,6 +185,7 @@ class TestAddonContainerRun:
             capture_output=True,
             text=True,
             timeout=30,
+            check=False,
         )
         assert stop_result.returncode == 0, f"docker stop failed: {stop_result.stderr}"
 

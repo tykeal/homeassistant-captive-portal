@@ -5,8 +5,7 @@
 import asyncio
 import secrets
 import string
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
@@ -23,19 +22,13 @@ from captive_portal.utils.time_utils import ceil_to_minute, floor_to_minute
 class VoucherCollisionError(Exception):
     """Raised when voucher code generation exhausts retry attempts."""
 
-    pass
-
 
 class VoucherRedemptionError(Exception):
     """Raised when voucher cannot be redeemed (expired, revoked, etc.)."""
 
-    pass
-
 
 class VoucherDeviceLimitError(VoucherRedemptionError):
     """Raised when voucher has reached max device limit."""
-
-    pass
 
 
 class VoucherNotFoundError(Exception):
@@ -71,8 +64,8 @@ class VoucherService:
     def __init__(
         self,
         session: Session,
-        voucher_repo: Optional[VoucherRepository] = None,
-        grant_repo: Optional[AccessGrantRepository] = None,
+        voucher_repo: VoucherRepository | None = None,
+        grant_repo: AccessGrantRepository | None = None,
     ):
         """Initialize voucher service.
 
@@ -106,7 +99,7 @@ class VoucherService:
             Number of vouchers whose status was changed.
         """
         if current_time is None:
-            current_time = datetime.now(timezone.utc)
+            current_time = datetime.now(UTC)
 
         count = 0
         for voucher in vouchers:
@@ -116,7 +109,7 @@ class VoucherService:
                 continue
             expires = voucher.expires_utc
             if expires.tzinfo is None:
-                expires = expires.replace(tzinfo=timezone.utc)
+                expires = expires.replace(tzinfo=UTC)
             if current_time > expires:
                 voucher.status = VoucherStatus.EXPIRED
                 voucher.status_changed_utc = current_time
@@ -144,9 +137,9 @@ class VoucherService:
     async def create(
         self,
         duration_minutes: int,
-        booking_ref: Optional[str] = None,
-        up_kbps: Optional[int] = None,
-        down_kbps: Optional[int] = None,
+        booking_ref: str | None = None,
+        up_kbps: int | None = None,
+        down_kbps: int | None = None,
         code_length: int = 10,
         max_retries: int = 5,
         allowed_vlans: list[int] | None = None,
@@ -212,7 +205,7 @@ class VoucherService:
         raise VoucherCollisionError("Unexpected code path")
 
     async def redeem(
-        self, code: str, mac: str, current_time: Optional[datetime] = None
+        self, code: str, mac: str, current_time: datetime | None = None
     ) -> AccessGrant:
         """Redeem voucher for network access grant.
 
@@ -228,7 +221,7 @@ class VoucherService:
             VoucherRedemptionError: If voucher invalid/expired/revoked
         """
         if current_time is None:
-            current_time = datetime.now(timezone.utc)
+            current_time = datetime.now(UTC)
 
         # Retrieve voucher
         voucher = self.voucher_repo.get_by_code(code)
@@ -288,7 +281,7 @@ class VoucherService:
 
         return grant
 
-    async def revoke(self, code: str, current_time: Optional[datetime] = None) -> Voucher:
+    async def revoke(self, code: str, current_time: datetime | None = None) -> Voucher:
         """Revoke a voucher (idempotent for already-revoked).
 
         Args:
@@ -303,7 +296,7 @@ class VoucherService:
             VoucherExpiredError: If voucher has expired.
         """
         if current_time is None:
-            current_time = datetime.now(timezone.utc)
+            current_time = datetime.now(UTC)
 
         voucher = self.voucher_repo.get_by_code(code)
         if not voucher:
@@ -314,7 +307,7 @@ class VoucherService:
 
         expires = voucher.expires_utc
         if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=timezone.utc)
+            expires = expires.replace(tzinfo=UTC)
         if voucher.is_activated_for_expiry and current_time > expires:
             voucher.status = VoucherStatus.EXPIRED
             voucher.status_changed_utc = current_time

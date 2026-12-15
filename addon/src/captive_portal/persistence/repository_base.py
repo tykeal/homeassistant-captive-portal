@@ -3,14 +3,11 @@
 """Base repository abstraction for data access."""
 
 from abc import ABC, abstractmethod
-from typing import Generic, TypeVar
 
 from sqlmodel import Session
 
-T = TypeVar("T")
 
-
-class BaseRepository(ABC, Generic[T]):
+class BaseRepository[T](ABC):
     """Base repository with common CRUD operations.
 
     Type parameter T represents the model class.

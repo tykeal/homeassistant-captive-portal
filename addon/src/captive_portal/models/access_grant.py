@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Access grant model for active network authorizations."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
-from typing import Any, Optional
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlmodel import Field, SQLModel
@@ -49,28 +49,28 @@ class AccessGrant(SQLModel, table=True):
     """
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
-    voucher_code: Optional[str] = Field(default=None, max_length=24, foreign_key="voucher.code")
-    booking_ref: Optional[str] = Field(default=None, max_length=128)
-    user_input_code: Optional[str] = Field(default=None, max_length=128)
+    voucher_code: str | None = Field(default=None, max_length=24, foreign_key="voucher.code")
+    booking_ref: str | None = Field(default=None, max_length=128)
+    user_input_code: str | None = Field(default=None, max_length=128)
     device_id: str = Field(max_length=128, index=True)  # Phase 5: device identifier
     mac: str = Field(max_length=17, index=True)  # AA:BB:CC:DD:EE:FF format
-    integration_id: Optional[str] = Field(default=None, max_length=128)  # Phase 5: HA integration
-    session_token: Optional[str] = Field(default=None, max_length=64)
+    integration_id: str | None = Field(default=None, max_length=128)  # Phase 5: HA integration
+    session_token: str | None = Field(default=None, max_length=64)
     start_utc: datetime = Field(index=True)
     end_utc: datetime = Field(index=True)
-    controller_grant_id: Optional[str] = Field(default=None, max_length=128)
+    controller_grant_id: str | None = Field(default=None, max_length=128)
     # Omada controller connection params (for revocation)
-    omada_gateway_mac: Optional[str] = Field(default=None, max_length=17)
-    omada_ap_mac: Optional[str] = Field(default=None, max_length=17)
-    omada_vid: Optional[str] = Field(default=None, max_length=8)
-    omada_ssid_name: Optional[str] = Field(default=None, max_length=64)
-    omada_radio_id: Optional[str] = Field(default=None, max_length=2)
+    omada_gateway_mac: str | None = Field(default=None, max_length=17)
+    omada_ap_mac: str | None = Field(default=None, max_length=17)
+    omada_vid: str | None = Field(default=None, max_length=8)
+    omada_ssid_name: str | None = Field(default=None, max_length=64)
+    omada_radio_id: str | None = Field(default=None, max_length=2)
     status: GrantStatus = Field(default=GrantStatus.PENDING)
-    created_utc: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_utc: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_utc: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_utc: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @property
-    def booking_identifier(self) -> Optional[str]:
+    def booking_identifier(self) -> str | None:
         """Alias for booking_ref for Phase 5 compatibility."""
         return self.booking_ref
 

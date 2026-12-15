@@ -3,7 +3,7 @@
 """API routes for Home Assistant integration configuration (admin-only)."""
 
 import logging
-from typing import Optional, cast, Any
+from typing import Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -14,7 +14,6 @@ from captive_portal.integrations.ha_discovery_service import (
     DiscoveryResult,
     HADiscoveryService,
 )
-
 from captive_portal.models.ha_integration_config import (
     HAIntegrationConfig,
     IdentifierAttr,
@@ -44,7 +43,8 @@ class IntegrationConfigCreate(BaseModel):
         if v is None:
             return []
         if not isinstance(v, list):
-            raise ValueError("allowed_vlans must be a list")
+            # Pydantic only converts ValueError into a ValidationError.
+            raise ValueError("allowed_vlans must be a list")  # noqa: TRY004
         for vid in v:
             if isinstance(vid, bool) or not isinstance(vid, int) or vid < 1 or vid > 4094:
                 raise ValueError(f"Invalid VLAN ID: {vid} (must be 1-4094)")
@@ -54,8 +54,8 @@ class IntegrationConfigCreate(BaseModel):
 class IntegrationConfigUpdate(BaseModel):
     """Request schema for updating HA integration configuration."""
 
-    identifier_attr: Optional[IdentifierAttr] = None
-    checkout_grace_minutes: Optional[int] = Field(None, ge=0, le=30)
+    identifier_attr: IdentifierAttr | None = None
+    checkout_grace_minutes: int | None = Field(None, ge=0, le=30)
     allowed_vlans: list[int] | None = None
 
     @field_validator("allowed_vlans", mode="before")
@@ -65,7 +65,8 @@ class IntegrationConfigUpdate(BaseModel):
         if v is None:
             return None
         if not isinstance(v, list):
-            raise ValueError("allowed_vlans must be a list")
+            # Pydantic only converts ValueError into a ValidationError.
+            raise ValueError("allowed_vlans must be a list")  # noqa: TRY004
         for vid in v:
             if isinstance(vid, bool) or not isinstance(vid, int) or vid < 1 or vid > 4094:
                 raise ValueError(f"Invalid VLAN ID: {vid} (must be 1-4094)")
@@ -81,7 +82,7 @@ class IntegrationConfigResponse(BaseModel):
     integration_id: str
     identifier_attr: IdentifierAttr
     checkout_grace_minutes: int
-    last_sync_utc: Optional[str] = None
+    last_sync_utc: str | None = None
     stale_count: int
     allowed_vlans: list[int] = Field(default_factory=list)
 
@@ -121,7 +122,7 @@ async def create_integration(
         HAIntegrationConfig.integration_id == config.integration_id
     )
     existing: HAIntegrationConfig | None = cast(
-        Optional[HAIntegrationConfig], session.exec(statement).first()
+        HAIntegrationConfig | None, session.exec(statement).first()
     )
 
     if existing:
@@ -229,7 +230,7 @@ async def get_integration(
     Raises:
         HTTPException: If configuration not found (404)
     """
-    config = cast(Optional[HAIntegrationConfig], session.get(HAIntegrationConfig, config_id))
+    config = cast(HAIntegrationConfig | None, session.get(HAIntegrationConfig, config_id))
 
     if not config:
         raise HTTPException(

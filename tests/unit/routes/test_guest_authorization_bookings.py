@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import cast
 
@@ -31,9 +31,9 @@ def test_booking_grant_input_is_frozen_and_slotted() -> None:
 
     validation_result = _booking_validation_result()
     integration = HAIntegrationConfig(integration_id="rental-control")
-    start_utc = datetime(2026, 6, 29, 15, 12, 30, tzinfo=timezone.utc)
-    effective_end = datetime(2026, 6, 30, 10, 5, 10, tzinfo=timezone.utc)
-    now = datetime(2026, 6, 29, 16, 1, 45, tzinfo=timezone.utc)
+    start_utc = datetime(2026, 6, 29, 15, 12, 30, tzinfo=UTC)
+    effective_end = datetime(2026, 6, 30, 10, 5, 10, tzinfo=UTC)
+    now = datetime(2026, 6, 29, 16, 1, 45, tzinfo=UTC)
 
     grant_input = BookingGrantInput(
         mac_address="AA:BB:CC:DD:EE:FF",

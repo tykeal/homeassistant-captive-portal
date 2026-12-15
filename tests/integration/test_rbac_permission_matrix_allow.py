@@ -7,14 +7,14 @@ Each test includes a docstring so interrogate counts it toward coverage.
 
 import pytest
 from fastapi.testclient import TestClient
-from typing import List, Tuple
+
 from captive_portal.app import create_app
 
 app = create_app()
 client = TestClient(app)
 
 
-ALLOWED: List[Tuple[str, int]] = [("operator", 200), ("auditor", 200), ("admin", 200)]
+ALLOWED: list[tuple[str, int]] = [("operator", 200), ("auditor", 200), ("admin", 200)]
 
 
 @pytest.mark.parametrize("role,status", ALLOWED)

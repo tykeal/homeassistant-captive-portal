@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -103,7 +103,7 @@ class GrantExpiryService:
     def _load_due_grants(self) -> list[_DueGrant]:
         """Load due active grant revocation fields in a short DB session."""
         with Session(self.engine) as session:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             statement: Any = (
                 select(AccessGrant)
                 .where(AccessGrant.status == GrantStatus.ACTIVE)
@@ -135,7 +135,7 @@ class GrantExpiryService:
                 .where(col(AccessGrant.status) == GrantStatus.ACTIVE)
                 .values(
                     status=GrantStatus.EXPIRED,
-                    updated_utc=datetime.now(timezone.utc),
+                    updated_utc=datetime.now(UTC),
                 )
             )
             result = session.exec(statement)

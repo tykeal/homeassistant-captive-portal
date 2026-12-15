@@ -10,7 +10,7 @@ the grants management page renders correctly and PRG flows work end-to-end.
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -21,7 +21,6 @@ from sqlmodel import Session
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.models.admin_user import AdminUser
 from captive_portal.security.password_hashing import hash_password
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -105,7 +104,7 @@ def _create_grant(
     booking_ref: str | None = "INTEG-BOOK",
 ) -> AccessGrant:
     """Persist a grant with time offsets from now."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     grant = AccessGrant(
         device_id=device_id,
         mac=mac,

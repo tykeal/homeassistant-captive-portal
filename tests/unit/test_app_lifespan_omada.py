@@ -58,9 +58,8 @@ class TestAdminLifespanOmadaNotConfigured:
         from captive_portal.app import create_app
 
         app = create_app(settings=settings)
-        with caplog.at_level(logging.WARNING):
-            with TestClient(app) as client:
-                resp = client.get("/api/live")
+        with caplog.at_level(logging.WARNING), TestClient(app) as client:
+            resp = client.get("/api/live")
 
         assert resp.status_code == 200
         # No ERROR-level messages about Omada should be present

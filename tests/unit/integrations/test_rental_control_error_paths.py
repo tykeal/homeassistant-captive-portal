@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -38,7 +38,7 @@ def _event(
     last_four: str | None = None,
 ) -> RentalControlEvent:
     """Build a Rental Control event with configurable identifiers."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return RentalControlEvent(
         integration_id="calendar.rental_control_guest",
         event_index=0,

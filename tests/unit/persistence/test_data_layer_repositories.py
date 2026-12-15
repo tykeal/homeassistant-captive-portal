@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlmodel import Session
@@ -33,7 +33,7 @@ def _rental_event(
     slot_name: str = "Guest One",
 ) -> RentalControlEvent:
     """Create a rental event with stable timestamps."""
-    start = datetime(2026, 1, 1, 15, 0, tzinfo=timezone.utc)
+    start = datetime(2026, 1, 1, 15, 0, tzinfo=UTC)
     return RentalControlEvent(
         integration_id=integration_id,
         event_index=event_index,
@@ -126,13 +126,13 @@ async def test_rental_control_repository_deletes_events_older_than_cutoff(
     assert new_event.id is not None
     old_event_id = old_event.id
     new_event_id = new_event.id
-    old_event.end_utc = datetime(2026, 1, 2, 10, 0, tzinfo=timezone.utc)
-    new_event.end_utc = datetime(2026, 1, 5, 10, 0, tzinfo=timezone.utc)
+    old_event.end_utc = datetime(2026, 1, 2, 10, 0, tzinfo=UTC)
+    new_event.end_utc = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
     db_session.add(old_event)
     db_session.add(new_event)
     db_session.commit()
 
-    deleted = await repo.delete_events_older_than(datetime(2026, 1, 3, 0, 0, tzinfo=timezone.utc))
+    deleted = await repo.delete_events_older_than(datetime(2026, 1, 3, 0, 0, tzinfo=UTC))
     db_session.commit()
 
     assert deleted == 1

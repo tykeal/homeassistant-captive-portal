@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 import urllib.parse
 from dataclasses import dataclass
-from typing import Any, Optional, cast
+from typing import Any, cast
 from uuid import UUID
 
 from fastapi.responses import RedirectResponse
@@ -49,7 +49,7 @@ def integrations_redirect(root: str, key: str, message: str) -> RedirectResponse
 
 
 def parse_allowed_vlans(
-    allowed_vlans: Optional[str],
+    allowed_vlans: str | None,
     root: str,
 ) -> list[int] | RedirectResponse | None:
     """Parse an optional comma-separated VLAN list.
@@ -65,7 +65,7 @@ def parse_allowed_vlans(
         return None
 
     try:
-        parsed_vlans = sorted(set(int(v.strip()) for v in allowed_vlans.split(",") if v.strip()))
+        parsed_vlans = sorted({int(v.strip()) for v in allowed_vlans.split(",") if v.strip()})
         for vid in parsed_vlans:
             if vid < 1 or vid > 4094:
                 raise ValueError(f"Invalid VLAN ID: {vid}")
@@ -135,7 +135,7 @@ async def create_integration_record(
         HAIntegrationConfig.integration_id == data.integration_id
     )
     existing: HAIntegrationConfig | None = cast(
-        Optional[HAIntegrationConfig], session.exec(dup_stmt).first()
+        HAIntegrationConfig | None, session.exec(dup_stmt).first()
     )
     if existing:
         logger.warning("Duplicate integration: %s", data.integration_id)

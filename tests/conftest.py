@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Pytest configuration and shared fixtures."""
 
+import contextlib
 from collections.abc import AsyncGenerator, Generator
 from typing import Any
 
@@ -18,8 +19,8 @@ from captive_portal.persistence import database
 @pytest.fixture
 def db_engine() -> Generator[Engine, None, None]:
     """Create test database engine (temporary file-based SQLite)."""
-    import tempfile
     import os
+    import tempfile
 
     # Create a temporary database file
     fd, db_path = tempfile.mkstemp(suffix=".db")
@@ -53,10 +54,8 @@ def db_engine() -> Generator[Engine, None, None]:
     # Clean up
     engine.dispose()
     database._engine = None
-    try:
+    with contextlib.suppress(OSError):
         os.unlink(db_path)
-    except Exception:
-        pass
 
 
 @pytest.fixture

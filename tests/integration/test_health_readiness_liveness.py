@@ -26,7 +26,6 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-
 # ---------------------------------------------------------------------------
 # /api/health
 # ---------------------------------------------------------------------------
@@ -119,7 +118,7 @@ class TestLivenessEndpoint:
 class TestProbeConsistency:
     """All three probe endpoints share common contract guarantees."""
 
-    _PROBES = ["/api/health", "/api/ready", "/api/live"]
+    _PROBES = ("/api/health", "/api/ready", "/api/live")
 
     def test_all_probes_return_json(self, client: TestClient) -> None:
         """Every probe returns valid JSON."""

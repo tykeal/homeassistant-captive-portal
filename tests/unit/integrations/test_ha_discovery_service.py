@@ -46,7 +46,7 @@ def _make_registry_entry(
 
 @pytest.mark.asyncio
 async def test_discover_filters_rental_control_entities(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
 ) -> None:
     """discover() only returns entities matching rental_control platform."""
@@ -87,7 +87,7 @@ async def test_discover_filters_rental_control_entities(
 
 @pytest.mark.asyncio
 async def test_discover_marks_already_configured(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
 ) -> None:
     """discover() sets already_configured=True for entities with existing config."""
@@ -125,7 +125,7 @@ async def test_discover_marks_already_configured(
 
 @pytest.mark.asyncio
 async def test_discover_extracts_state_and_display(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
 ) -> None:
     """discover() extracts state and computes state_display."""
@@ -158,7 +158,7 @@ async def test_discover_extracts_state_and_display(
 
 @pytest.mark.asyncio
 async def test_discover_extracts_event_summary(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
 ) -> None:
     """discover() extracts event_summary from attributes.message."""
@@ -193,7 +193,7 @@ async def test_discover_extracts_event_summary(
 
 @pytest.mark.asyncio
 async def test_discover_handles_missing_event_attributes(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
 ) -> None:
     """discover() sets event fields to None when attributes are missing."""
@@ -221,7 +221,7 @@ async def test_discover_handles_missing_event_attributes(
 
 @pytest.mark.asyncio
 async def test_discover_returns_discovery_result(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
 ) -> None:
     """discover() returns DiscoveryResult with available=True on success."""
@@ -247,7 +247,7 @@ async def test_discover_returns_discovery_result(
 
 @pytest.mark.asyncio
 async def test_discover_connection_error_returns_unavailable(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
 ) -> None:
     """HAConnectionError produces available=False with category 'connection'."""
@@ -274,7 +274,7 @@ async def test_discover_connection_error_returns_unavailable(
 
 @pytest.mark.asyncio
 async def test_discover_auth_error_returns_unavailable(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
 ) -> None:
     """HAAuthenticationError produces available=False with category 'auth'."""
@@ -301,7 +301,7 @@ async def test_discover_auth_error_returns_unavailable(
 
 @pytest.mark.asyncio
 async def test_discover_timeout_error_returns_unavailable(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
 ) -> None:
     """HATimeoutError produces available=False with category 'timeout'."""
@@ -328,7 +328,7 @@ async def test_discover_timeout_error_returns_unavailable(
 
 @pytest.mark.asyncio
 async def test_discover_server_error_returns_unavailable(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
 ) -> None:
     """HAServerError produces available=False with category 'server_error'."""
@@ -355,7 +355,7 @@ async def test_discover_server_error_returns_unavailable(
 
 @pytest.mark.asyncio
 async def test_discover_extracts_friendly_name(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
 ) -> None:
     """discover() extracts friendly_name from entity attributes."""
@@ -386,7 +386,7 @@ async def test_discover_extracts_friendly_name(
 
 @pytest.mark.asyncio
 async def test_discover_nonstandard_ids_via_registry_platform(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
 ) -> None:
     """Entities with non-standard IDs found via registry platform."""
@@ -432,7 +432,7 @@ async def test_discover_nonstandard_ids_via_registry_platform(
 
 @pytest.mark.asyncio
 async def test_discover_excludes_wrong_platform_with_prefix(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
 ) -> None:
     """Prefix-matching entity excluded when platform is not rental_control."""
@@ -471,7 +471,7 @@ async def test_discover_excludes_wrong_platform_with_prefix(
 
 @pytest.mark.asyncio
 async def test_discover_fallback_to_prefix_on_registry_failure(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -520,7 +520,7 @@ def test_rental_control_calendar_handles_missing_attributes() -> None:
 
 @pytest.mark.asyncio
 async def test_unexpected_registry_error_propagates(
-    db_engine: Engine,  # noqa: ARG001
+    db_engine: Engine,
     db_session: Session,
 ) -> None:
     """Unexpected registry errors are not silently converted to fallback."""

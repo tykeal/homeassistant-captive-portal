@@ -6,8 +6,9 @@
 Tests T020-T023a: existing deployments with no VLAN configuration.
 """
 
-import pytest
 from uuid import uuid4
+
+import pytest
 
 from captive_portal.models.ha_integration_config import HAIntegrationConfig
 from captive_portal.models.voucher import Voucher

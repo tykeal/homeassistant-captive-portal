@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Portal configuration API endpoints."""
 
-from typing import Annotated, Any, Optional, cast
+from typing import Annotated, Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -38,7 +38,7 @@ def get_current_admin(request: Request, db: Session = Depends(get_session)) -> A
         )
 
     stmt: Any = select(AdminUser).where(AdminUser.id == request.state.admin_id)
-    admin = cast(Optional[AdminUser], db.exec(stmt).first())
+    admin = cast(AdminUser | None, db.exec(stmt).first())
 
     if not admin:
         raise HTTPException(
@@ -108,7 +108,7 @@ async def get_portal_config(
     """
     # Get singleton config (id=1)
     stmt: Any = select(PortalConfig).where(PortalConfig.id == 1)
-    config: Optional[PortalConfig] = session.exec(stmt).first()
+    config: PortalConfig | None = session.exec(stmt).first()
 
     if not config:
         # Create default config if it doesn't exist
@@ -149,7 +149,7 @@ async def update_portal_config(
         )
 
     stmt: Any = select(PortalConfig).where(PortalConfig.id == 1)
-    config: Optional[PortalConfig] = session.exec(stmt).first()
+    config: PortalConfig | None = session.exec(stmt).first()
 
     if not config:
         config = PortalConfig(id=1)

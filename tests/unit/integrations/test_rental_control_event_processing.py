@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test Rental Control event processing and attribute selection."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -234,5 +234,5 @@ async def test_applies_grace_period_to_end_time(
     # Grace NOT applied here - event stores booking window (18:00)
     mock_event_repo.upsert.assert_called_once()
     call_args = mock_event_repo.upsert.call_args[0][0]
-    expected_end = datetime(2025, 10, 26, 18, 0, tzinfo=timezone.utc)
+    expected_end = datetime(2025, 10, 26, 18, 0, tzinfo=UTC)
     assert call_args.end_utc == expected_end

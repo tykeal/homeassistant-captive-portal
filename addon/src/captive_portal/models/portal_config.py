@@ -3,10 +3,9 @@
 """Guest portal configuration model."""
 
 import json
-from typing import Optional
 
 from pydantic import field_validator
-from sqlmodel import Column, Field, SQLModel, TEXT
+from sqlmodel import TEXT, Column, Field, SQLModel
 
 
 class PortalConfig(SQLModel, table=True):
@@ -34,7 +33,7 @@ class PortalConfig(SQLModel, table=True):
     rate_limit_attempts: int = Field(default=5, ge=1, le=1000)
     rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
     redirect_to_original_url: bool = Field(default=True)
-    trusted_proxy_networks: Optional[str] = Field(
+    trusted_proxy_networks: str | None = Field(
         default='["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]',
         sa_column=Column(TEXT),
     )
@@ -44,14 +43,15 @@ class PortalConfig(SQLModel, table=True):
 
     @field_validator("trusted_proxy_networks")
     @classmethod
-    def validate_trusted_networks(cls, v: Optional[str]) -> Optional[str]:
+    def validate_trusted_networks(cls, v: str | None) -> str | None:
         """Validate trusted_proxy_networks is valid JSON list."""
         if v is None:
             return '["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]'
         try:
             networks = json.loads(v)
             if not isinstance(networks, list):
-                raise ValueError("trusted_proxy_networks must be a JSON list")
+                # Pydantic only converts ValueError into a ValidationError.
+                raise ValueError("trusted_proxy_networks must be a JSON list")  # noqa: TRY004
             if not all(isinstance(n, str) for n in networks):
                 raise ValueError("All network entries must be strings")
             return v

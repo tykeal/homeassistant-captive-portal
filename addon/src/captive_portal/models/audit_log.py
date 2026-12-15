@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Audit log model for administrative action tracking."""
 
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
-from sqlmodel import Column, Field, JSON, SQLModel
+from sqlmodel import JSON, Column, Field, SQLModel
 
 
 class AuditLog(SQLModel, table=True):
@@ -32,6 +32,6 @@ class AuditLog(SQLModel, table=True):
     action: str = Field(max_length=64, index=True)
     target_type: str | None = Field(default=None, max_length=32)
     target_id: str | None = Field(default=None, max_length=128)
-    timestamp_utc: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)
+    timestamp_utc: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True)
     outcome: str = Field(max_length=32)
-    meta: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+    meta: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))

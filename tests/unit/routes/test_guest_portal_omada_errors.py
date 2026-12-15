@@ -8,7 +8,7 @@ return user-friendly errors, and record audit log entries.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -39,8 +39,8 @@ class TestGuestAuthorizationErrorHandling:
         grant = AccessGrant(
             mac="AA:BB:CC:DD:EE:FF",
             device_id="AA:BB:CC:DD:EE:FF",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime(2026, 12, 31, tzinfo=UTC),
             status=GrantStatus.PENDING,
         )
 
@@ -69,8 +69,8 @@ class TestGuestAuthorizationErrorHandling:
         grant = AccessGrant(
             mac="AA:BB:CC:DD:EE:FF",
             device_id="AA:BB:CC:DD:EE:FF",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime(2026, 12, 31, tzinfo=UTC),
             status=GrantStatus.PENDING,
         )
 
@@ -99,8 +99,8 @@ class TestGuestAuthorizationErrorHandling:
         grant = AccessGrant(
             mac="AA:BB:CC:DD:EE:FF",
             device_id="AA:BB:CC:DD:EE:FF",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime(2026, 12, 31, tzinfo=UTC),
             status=GrantStatus.PENDING,
         )
 

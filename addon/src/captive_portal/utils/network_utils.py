@@ -7,7 +7,6 @@
 import ipaddress
 import logging
 import re
-from typing import Optional
 
 from fastapi import Request
 
@@ -17,7 +16,7 @@ _logger = logging.getLogger(__name__)
 def get_client_ip(
     request: Request,
     trust_proxies: bool = False,
-    trusted_networks: Optional[list[str]] = None,
+    trusted_networks: list[str] | None = None,
 ) -> str:
     """
     Extract the real client IP address from a request.

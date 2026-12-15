@@ -5,7 +5,7 @@
 """Rate limiter for preventing brute-force attacks."""
 
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 
 class RateLimiter:
@@ -32,7 +32,7 @@ class RateLimiter:
         self.max_attempts = max_attempts
         self.window_seconds = window_seconds
         self._attempts: dict[str, list[datetime]] = defaultdict(list)
-        self._last_cleanup = datetime.now(timezone.utc)
+        self._last_cleanup = datetime.now(UTC)
         self._cleanup_interval_seconds = 300  # Cleanup every 5 minutes
 
     def is_allowed(self, ip_address: str) -> bool:
@@ -45,7 +45,7 @@ class RateLimiter:
         Returns:
             True if allowed, False if rate limited
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         window_start = now - timedelta(seconds=self.window_seconds)
 
         # Lazy cleanup: if cleanup interval has passed, clean all IPs
@@ -75,7 +75,7 @@ class RateLimiter:
         if not self._attempts[ip_address]:
             return None
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         oldest_attempt = min(self._attempts[ip_address])
         retry_at = oldest_attempt + timedelta(seconds=self.window_seconds)
 
@@ -92,7 +92,7 @@ class RateLimiter:
         to prevent unbounded memory growth. Can also be called manually
         for immediate cleanup.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         window_start = now - timedelta(seconds=self.window_seconds)
 
         for ip in list(self._attempts.keys()):

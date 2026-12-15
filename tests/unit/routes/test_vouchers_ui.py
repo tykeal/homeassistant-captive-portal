@@ -15,7 +15,7 @@ import logging
 import re
 import urllib.parse
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.engine import Engine
 from sqlmodel import Session
 
+from captive_portal.api.routes.vouchers_ui import BulkResult, format_bulk_message
 from captive_portal.models.admin_user import AdminUser
 from captive_portal.models.voucher import Voucher, VoucherStatus
 from captive_portal.persistence.database import get_session
@@ -33,9 +34,6 @@ from captive_portal.security.session_middleware import (
     SessionMiddleware,
     SessionStore,
 )
-
-from captive_portal.api.routes.vouchers_ui import BulkResult, format_bulk_message
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -199,7 +197,7 @@ class TestGetVouchersPage:
             code="REDEEMED01",
             redeemed_count=3,
             status=VoucherStatus.ACTIVE,
-            last_redeemed_utc=datetime(2025, 1, 15, 12, 0, tzinfo=timezone.utc),
+            last_redeemed_utc=datetime(2025, 1, 15, 12, 0, tzinfo=UTC),
         )
 
         resp = client.get("/admin/vouchers")
@@ -506,7 +504,7 @@ class TestVoucherActionsContext:
     ) -> None:
         """Expired voucher: revoke disabled, delete enabled (unredeemed)."""
         client, _csrf = authenticated_client
-        past = datetime.now(timezone.utc) - timedelta(hours=24)
+        past = datetime.now(UTC) - timedelta(hours=24)
         v = Voucher(
             code="ACTEXPRD01",
             duration_minutes=1,
@@ -589,7 +587,7 @@ class TestVoucherActionsContext:
     ) -> None:
         """Stale ACTIVE voucher lazily transitions and shows expired badge."""
         client, _csrf = authenticated_client
-        past = datetime.now(timezone.utc) - timedelta(hours=24)
+        past = datetime.now(UTC) - timedelta(hours=24)
         v = Voucher(
             code="UIEXPIRE01",
             duration_minutes=1,
@@ -688,7 +686,7 @@ class TestRevokeVoucher:
     ) -> None:
         """Revoking an expired voucher should redirect with error."""
         client, csrf_token = authenticated_client
-        past = datetime.now(timezone.utc) - timedelta(hours=24)
+        past = datetime.now(UTC) - timedelta(hours=24)
         v = Voucher(
             code="REVOKEEXP1",
             duration_minutes=1,

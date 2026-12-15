@@ -38,9 +38,11 @@ async def test_get_all_states_invalid_json_raises_server_error() -> None:
     response = _response()
     response.json.side_effect = ValueError("bad json")
 
-    with patch.object(client.client, "get", AsyncMock(return_value=response)):
-        with pytest.raises(HAServerError) as exc_info:
-            await client.get_all_states()
+    with (
+        patch.object(client.client, "get", AsyncMock(return_value=response)),
+        pytest.raises(HAServerError) as exc_info,
+    ):
+        await client.get_all_states()
 
     assert "invalid response" in exc_info.value.user_message
 
@@ -57,9 +59,11 @@ async def test_get_all_states_unexpected_http_status_raises_server_error() -> No
     )
     client = HAClient(base_url="http://supervisor/core/api", token="token")
 
-    with patch.object(client.client, "get", AsyncMock(return_value=response)):
-        with pytest.raises(HAServerError) as exc_info:
-            await client.get_all_states()
+    with (
+        patch.object(client.client, "get", AsyncMock(return_value=response)),
+        pytest.raises(HAServerError) as exc_info,
+    ):
+        await client.get_all_states()
 
     assert "unexpected error" in exc_info.value.user_message
 
@@ -69,13 +73,15 @@ async def test_get_all_states_protocol_error_raises_connection_error() -> None:
     """Non-timeout request errors are normalized to connection errors."""
     client = HAClient(base_url="http://supervisor/core/api", token="token")
 
-    with patch.object(
-        client.client,
-        "get",
-        AsyncMock(side_effect=httpx.ProtocolError("bad protocol")),
+    with (
+        patch.object(
+            client.client,
+            "get",
+            AsyncMock(side_effect=httpx.ProtocolError("bad protocol")),
+        ),
+        pytest.raises(HAConnectionError) as exc_info,
     ):
-        with pytest.raises(HAConnectionError) as exc_info:
-            await client.get_all_states()
+        await client.get_all_states()
 
     assert exc_info.value.detail == "bad protocol"
 
@@ -99,12 +105,16 @@ async def test_get_entity_registry_auth_and_server_errors_reraise() -> None:
     auth_response = _response(401)
     server_response = _response(503)
 
-    with patch.object(client.client, "get", AsyncMock(return_value=auth_response)):
-        with pytest.raises(HAAuthenticationError) as auth_exc:
-            await client.get_entity_registry()
-    with patch.object(client.client, "get", AsyncMock(return_value=server_response)):
-        with pytest.raises(HAServerError) as server_exc:
-            await client.get_entity_registry()
+    with (
+        patch.object(client.client, "get", AsyncMock(return_value=auth_response)),
+        pytest.raises(HAAuthenticationError) as auth_exc,
+    ):
+        await client.get_entity_registry()
+    with (
+        patch.object(client.client, "get", AsyncMock(return_value=server_response)),
+        pytest.raises(HAServerError) as server_exc,
+    ):
+        await client.get_entity_registry()
 
     assert auth_exc.value.user_message == "Authentication with Home Assistant failed"
     assert "server error" in server_exc.value.user_message
@@ -117,9 +127,11 @@ async def test_get_entity_registry_invalid_json_raises_server_error() -> None:
     response = _response()
     response.json.side_effect = TypeError("not json")
 
-    with patch.object(client.client, "get", AsyncMock(return_value=response)):
-        with pytest.raises(HAServerError) as exc_info:
-            await client.get_entity_registry()
+    with (
+        patch.object(client.client, "get", AsyncMock(return_value=response)),
+        pytest.raises(HAServerError) as exc_info,
+    ):
+        await client.get_entity_registry()
 
     assert "invalid response" in exc_info.value.user_message
 
@@ -136,19 +148,25 @@ async def test_get_entity_registry_transport_errors_are_typed() -> None:
         response=httpx.Response(409, request=request),
     )
 
-    with patch.object(client.client, "get", AsyncMock(side_effect=httpx.ConnectError("no route"))):
-        with pytest.raises(HAConnectionError):
-            await client.get_entity_registry()
-    with patch.object(
-        client.client,
-        "get",
-        AsyncMock(side_effect=httpx.TimeoutException("slow")),
+    with (
+        patch.object(client.client, "get", AsyncMock(side_effect=httpx.ConnectError("no route"))),
+        pytest.raises(HAConnectionError),
     ):
-        with pytest.raises(HATimeoutError):
-            await client.get_entity_registry()
-    with patch.object(client.client, "get", AsyncMock(return_value=status_response)):
-        with pytest.raises(HAServerError):
-            await client.get_entity_registry()
+        await client.get_entity_registry()
+    with (
+        patch.object(
+            client.client,
+            "get",
+            AsyncMock(side_effect=httpx.TimeoutException("slow")),
+        ),
+        pytest.raises(HATimeoutError),
+    ):
+        await client.get_entity_registry()
+    with (
+        patch.object(client.client, "get", AsyncMock(return_value=status_response)),
+        pytest.raises(HAServerError),
+    ):
+        await client.get_entity_registry()
 
 
 @pytest.mark.asyncio
@@ -165,22 +183,30 @@ async def test_get_timezone_invalid_json_and_transport_errors_are_typed() -> Non
         response=httpx.Response(409, request=request),
     )
 
-    with patch.object(client.client, "get", AsyncMock(return_value=bad_json)):
-        with pytest.raises(HAServerError):
-            await client.get_timezone()
-    with patch.object(client.client, "get", AsyncMock(side_effect=httpx.ConnectError("down"))):
-        with pytest.raises(HAConnectionError):
-            await client.get_timezone()
-    with patch.object(
-        client.client,
-        "get",
-        AsyncMock(side_effect=httpx.TimeoutException("slow")),
+    with (
+        patch.object(client.client, "get", AsyncMock(return_value=bad_json)),
+        pytest.raises(HAServerError),
     ):
-        with pytest.raises(HATimeoutError):
-            await client.get_timezone()
-    with patch.object(client.client, "get", AsyncMock(return_value=bad_status)):
-        with pytest.raises(HAServerError):
-            await client.get_timezone()
+        await client.get_timezone()
+    with (
+        patch.object(client.client, "get", AsyncMock(side_effect=httpx.ConnectError("down"))),
+        pytest.raises(HAConnectionError),
+    ):
+        await client.get_timezone()
+    with (
+        patch.object(
+            client.client,
+            "get",
+            AsyncMock(side_effect=httpx.TimeoutException("slow")),
+        ),
+        pytest.raises(HATimeoutError),
+    ):
+        await client.get_timezone()
+    with (
+        patch.object(client.client, "get", AsyncMock(return_value=bad_status)),
+        pytest.raises(HAServerError),
+    ):
+        await client.get_timezone()
 
 
 @pytest.mark.asyncio

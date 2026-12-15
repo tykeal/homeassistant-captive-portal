@@ -8,7 +8,7 @@ grant nullification, and zero-result handling.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlmodel import Session, select
@@ -54,7 +54,7 @@ def _make_grant(
     mac: str = "AA:BB:CC:DD:EE:01",
 ) -> AccessGrant:
     """Create and persist a grant for testing."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     grant = AccessGrant(
         voucher_code=voucher_code,
         mac=mac,
@@ -85,7 +85,7 @@ class TestVoucherPurgeServiceAutoPurge:
     @pytest.mark.asyncio
     async def test_auto_purge_uses_30_day_retention(self, db_session: Session) -> None:
         """Auto-purge uses default 30-day retention cutoff."""
-        old_time = datetime.now(timezone.utc) - timedelta(days=31)
+        old_time = datetime.now(UTC) - timedelta(days=31)
         _make_voucher(
             db_session, code="AUTPRG0001", status=VoucherStatus.EXPIRED, status_changed_utc=old_time
         )
@@ -100,7 +100,7 @@ class TestVoucherPurgeServiceAutoPurge:
     @pytest.mark.asyncio
     async def test_auto_purge_nullifies_grants_before_delete(self, db_session: Session) -> None:
         """Auto-purge nullifies grant references before deleting vouchers."""
-        old_time = datetime.now(timezone.utc) - timedelta(days=31)
+        old_time = datetime.now(UTC) - timedelta(days=31)
         _make_voucher(
             db_session, code="AUTNUL0001", status=VoucherStatus.EXPIRED, status_changed_utc=old_time
         )
@@ -116,7 +116,7 @@ class TestVoucherPurgeServiceAutoPurge:
     @pytest.mark.asyncio
     async def test_auto_purge_creates_audit_entry(self, db_session: Session) -> None:
         """Auto-purge creates audit entry with correct action and metadata."""
-        old_time = datetime.now(timezone.utc) - timedelta(days=31)
+        old_time = datetime.now(UTC) - timedelta(days=31)
         _make_voucher(
             db_session, code="AUTAUD0001", status=VoucherStatus.EXPIRED, status_changed_utc=old_time
         )
@@ -154,7 +154,7 @@ class TestVoucherPurgeServiceAutoPurge:
     @pytest.mark.asyncio
     async def test_auto_purge_concurrent_safe(self, db_session: Session) -> None:
         """Double-purge does not cause errors."""
-        old_time = datetime.now(timezone.utc) - timedelta(days=31)
+        old_time = datetime.now(UTC) - timedelta(days=31)
         _make_voucher(
             db_session, code="AUTCON0001", status=VoucherStatus.EXPIRED, status_changed_utc=old_time
         )
@@ -173,8 +173,8 @@ class TestVoucherPurgeServiceCountPurgeable:
     @pytest.mark.asyncio
     async def test_count_with_age_threshold(self, db_session: Session) -> None:
         """Count only vouchers older than min_age_days."""
-        old_time = datetime.now(timezone.utc) - timedelta(days=15)
-        very_old = datetime.now(timezone.utc) - timedelta(days=45)
+        old_time = datetime.now(UTC) - timedelta(days=15)
+        very_old = datetime.now(UTC) - timedelta(days=45)
 
         _make_voucher(
             db_session, code="CNTAGE0001", status=VoucherStatus.EXPIRED, status_changed_utc=very_old
@@ -194,13 +194,13 @@ class TestVoucherPurgeServiceCountPurgeable:
             db_session,
             code="CNTZRO0001",
             status=VoucherStatus.EXPIRED,
-            status_changed_utc=datetime.now(timezone.utc),
+            status_changed_utc=datetime.now(UTC),
         )
         _make_voucher(
             db_session,
             code="CNTZRO0002",
             status=VoucherStatus.REVOKED,
-            status_changed_utc=datetime.now(timezone.utc),
+            status_changed_utc=datetime.now(UTC),
         )
         _make_voucher(db_session, code="CNTZRO0003", status=VoucherStatus.UNUSED)
 
@@ -215,7 +215,7 @@ class TestVoucherPurgeServiceManualPurge:
     @pytest.mark.asyncio
     async def test_manual_purge_with_age_threshold(self, db_session: Session) -> None:
         """Manual purge with N=14 deletes vouchers older than 14 days."""
-        old_time = datetime.now(timezone.utc) - timedelta(days=15)
+        old_time = datetime.now(UTC) - timedelta(days=15)
         _make_voucher(
             db_session, code="MANPRG0001", status=VoucherStatus.EXPIRED, status_changed_utc=old_time
         )
@@ -230,7 +230,7 @@ class TestVoucherPurgeServiceManualPurge:
     @pytest.mark.asyncio
     async def test_manual_purge_audit_entry(self, db_session: Session) -> None:
         """Manual purge creates audit entry with admin actor."""
-        old_time = datetime.now(timezone.utc) - timedelta(days=31)
+        old_time = datetime.now(UTC) - timedelta(days=31)
         _make_voucher(
             db_session, code="MANAUD0001", status=VoucherStatus.EXPIRED, status_changed_utc=old_time
         )
@@ -255,7 +255,7 @@ class TestVoucherPurgeServiceManualPurge:
             db_session,
             code="MANZRO0001",
             status=VoucherStatus.EXPIRED,
-            status_changed_utc=datetime.now(timezone.utc),
+            status_changed_utc=datetime.now(UTC),
         )
 
         service = _make_purge_service(db_session)

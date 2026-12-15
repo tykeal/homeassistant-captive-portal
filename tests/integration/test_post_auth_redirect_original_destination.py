@@ -4,10 +4,11 @@
 
 """Integration tests for post-auth redirect to original destination."""
 
+from urllib.parse import quote
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from urllib.parse import quote
 
 
 @pytest.fixture

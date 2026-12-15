@@ -6,10 +6,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.responses import RedirectResponse
@@ -18,10 +18,10 @@ from sqlmodel import Session
 
 from captive_portal._version import __version__
 from captive_portal.config.settings import AppSettings
+from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
 from captive_portal.integrations.ha_client import HAClient
 from captive_portal.integrations.ha_poller import HAPoller
 from captive_portal.integrations.rental_control_service import RentalControlService
-from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
 from captive_portal.persistence.database import (
     create_db_engine,
     dispose_engine,
@@ -60,7 +60,7 @@ async def _run_config_migration(settings: AppSettings, engine: Any) -> None:
             )
         if result.guest_url_migrated:
             logger.info("Config migration: guest_external_url migrated.")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - migration must not block startup
         logger.warning("Config migration skipped (non-fatal): %s", exc)
     finally:
         migration_session.close()
@@ -90,7 +90,7 @@ async def _load_omada_config(engine: Any) -> OmadaRuntimeConfig | None:
             return None
         finally:
             omada_session.close()
-    except Exception:
+    except Exception:  # noqa: BLE001 - start without Omada rather than fail
         return None
 
 
@@ -287,6 +287,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         raise RuntimeError(msg % _THEMES_DIR)
 
     # Register routes
+    from captive_portal import middleware
     from captive_portal.api.routes import (
         admin_accounts,
         admin_auth,
@@ -308,7 +309,6 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         vouchers,
         vouchers_ui,
     )
-    from captive_portal import middleware
 
     app.include_router(admin_accounts.router)
     app.include_router(admin_auth.router)
@@ -377,7 +377,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
 
     @app.get("/grants", tags=["grants"])
     async def list_grants(
-        _: None = Depends(enforce("grants.list")),  # noqa: B008
+        _: None = Depends(enforce("grants.list")),
     ) -> dict[str, list[Any]]:
         """List access grants (placeholder).
 

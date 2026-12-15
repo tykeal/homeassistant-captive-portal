@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
@@ -35,7 +35,7 @@ from captive_portal.security.session_middleware import (
     SessionStore,
 )
 
-NOW = datetime(2025, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2025, 6, 1, 12, 0, 0, tzinfo=UTC)
 
 
 # ---------------------------------------------------------------------------
@@ -229,27 +229,27 @@ class TestDashboardStatsDisplayed:
             db_session,
             device_id="dash-d1",
             mac="AA:BB:CC:00:00:01",
-            start_utc=datetime.now(timezone.utc) - timedelta(hours=1),
-            end_utc=datetime.now(timezone.utc) + timedelta(hours=1),
+            start_utc=datetime.now(UTC) - timedelta(hours=1),
+            end_utc=datetime.now(UTC) + timedelta(hours=1),
         )
         # 1 pending grant (starts in the future)
         g2 = _make_grant(
             db_session,
             device_id="dash-d2",
             mac="AA:BB:CC:00:00:02",
-            start_utc=datetime.now(timezone.utc) + timedelta(hours=1),
-            end_utc=datetime.now(timezone.utc) + timedelta(hours=3),
+            start_utc=datetime.now(UTC) + timedelta(hours=1),
+            end_utc=datetime.now(UTC) + timedelta(hours=3),
         )
         # 2 unused vouchers (not expired)
         v1 = _make_voucher(
             db_session,
             code="DASH0001",
-            created_utc=datetime.now(timezone.utc) - timedelta(hours=1),
+            created_utc=datetime.now(UTC) - timedelta(hours=1),
         )
         v2 = _make_voucher(
             db_session,
             code="DASH0002",
-            created_utc=datetime.now(timezone.utc) - timedelta(hours=1),
+            created_utc=datetime.now(UTC) - timedelta(hours=1),
         )
         # 1 integration
         i1 = _make_integration(db_session, integration_id="test_integ")
@@ -288,7 +288,7 @@ class TestDashboardRecentActivity:
             action="voucher.create",
             target_type="voucher",
             target_id="VCODE1",
-            timestamp_utc=datetime.now(timezone.utc) - timedelta(minutes=5),
+            timestamp_utc=datetime.now(UTC) - timedelta(minutes=5),
         )
         log2 = _make_audit_log(
             db_session,
@@ -296,7 +296,7 @@ class TestDashboardRecentActivity:
             action="grant.revoke",
             target_type="grant",
             target_id="gid-2",
-            timestamp_utc=datetime.now(timezone.utc) - timedelta(minutes=2),
+            timestamp_utc=datetime.now(UTC) - timedelta(minutes=2),
         )
 
         resp = client.get("/admin/dashboard")

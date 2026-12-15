@@ -26,7 +26,7 @@ def parse_vlan_form_input(raw: str | None) -> list[int] | None:
     """
     if not raw or not str(raw).strip():
         return None
-    vlans = sorted(set(int(v.strip()) for v in str(raw).split(",") if v.strip()))
+    vlans = sorted({int(v.strip()) for v in str(raw).split(",") if v.strip()})
     for vid in vlans:
         if vid < 1 or vid > 4094:
             raise ValueError(f"Invalid VLAN ID: {vid}")

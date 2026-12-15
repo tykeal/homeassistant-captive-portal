@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -60,7 +60,7 @@ async def test_openapi_revoke_posts_unauth_without_body() -> None:
     """OpenAPI revoke calls the documented unauth endpoint."""
     requests: list[httpx.Request] = []
     result = await _adapter(requests).revoke(mac="AA:BB:CC:DD:EE:FF")
-    unauth_request = [request for request in requests if request.url.path.endswith("/unauth")][0]
+    unauth_request = next(request for request in requests if request.url.path.endswith("/unauth"))
     assert unauth_request.content == b""
     assert result == {"success": True, "mac": "AA:BB:CC:DD:EE:FF"}
 
@@ -111,7 +111,7 @@ async def test_openapi_status_and_update_semantics() -> None:
     requests: list[httpx.Request] = []
     adapter = _adapter(requests)
     status = await adapter.get_status("aa:bb:cc:dd:ee:ff")
-    updated = await adapter.update("aa:bb:cc:dd:ee:ff", datetime.now(timezone.utc))
+    updated = await adapter.update("aa:bb:cc:dd:ee:ff", datetime.now(UTC))
     assert status["authorized"] is True
     assert status["remaining_seconds"] == 0
     assert updated["status"] == "active"

@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import BaseModel, computed_field
 from sqlmodel import Session, select
@@ -35,9 +35,9 @@ class DiscoveredIntegration(BaseModel):
     entity_id: str
     friendly_name: str
     state: str
-    event_summary: Optional[str] = None
-    event_start: Optional[str] = None
-    event_end: Optional[str] = None
+    event_summary: str | None = None
+    event_start: str | None = None
+    event_end: str | None = None
     already_configured: bool = False
 
     @computed_field  # type: ignore[prop-decorator]
@@ -52,8 +52,8 @@ class DiscoveryResult(BaseModel):
 
     available: bool
     integrations: list[DiscoveredIntegration] = []
-    error_message: Optional[str] = None
-    error_category: Optional[str] = None
+    error_message: str | None = None
+    error_category: str | None = None
 
 
 logger = logging.getLogger("captive_portal")
@@ -89,11 +89,7 @@ def _is_rental_control_calendar(entity: dict[str, Any]) -> bool:
     if _RENTAL_CONTROL_PLATFORM in entity_id:
         return True
     friendly = _entity_attributes(entity).get("friendly_name", "")
-    if isinstance(friendly, str) and friendly.startswith(
-        _RENTAL_CONTROL_FRIENDLY_PREFIX,
-    ):
-        return True
-    return False
+    return isinstance(friendly, str) and friendly.startswith(_RENTAL_CONTROL_FRIENDLY_PREFIX)
 
 
 def _entity_attributes(entity: dict[str, Any]) -> dict[str, Any]:

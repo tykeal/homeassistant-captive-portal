@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import inspect
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -88,7 +88,7 @@ async def test_fake_adapter_satisfies_runtime_protocol() -> None:
     adapter: OmadaControllerAdapter = _FakeAdapter()
     result = await adapter.authorize(
         "AA:BB:CC:DD:EE:FF",
-        datetime.now(timezone.utc),
+        datetime.now(UTC),
         gateway_mac="00:11:22:33:44:55",
         vid="10",
     )

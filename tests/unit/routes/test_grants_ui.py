@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -33,7 +33,6 @@ from captive_portal.security.session_middleware import (
     SessionMiddleware,
     SessionStore,
 )
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -111,7 +110,7 @@ def _make_grant(
     booking_ref: str | None = "BOOK-001",
 ) -> AccessGrant:
     """Helper to create and persist a grant with time offsets from now."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     grant = AccessGrant(
         device_id=device_id,
         mac=mac,

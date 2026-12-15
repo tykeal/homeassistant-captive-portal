@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Captive Portal application package."""
 
-from typing import Optional
 from fastapi import FastAPI
 
 # Lazy import to avoid circular dependency during test collection
@@ -22,6 +21,6 @@ def create_app() -> FastAPI:
 try:  # pragma: no cover
     from .app import create_app as _factory
 
-    app: Optional[FastAPI] = _factory()
-except Exception:  # pragma: no cover
+    app: FastAPI | None = _factory()
+except Exception:  # noqa: BLE001  # pragma: no cover - import must not fail
     app = None

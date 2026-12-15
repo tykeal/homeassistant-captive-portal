@@ -4,9 +4,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, Self, cast
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -134,7 +134,7 @@ class _LegacyContextClient:
         """Store construction arguments for assertions if needed."""
         self.kwargs = kwargs
 
-    async def __aenter__(self) -> _LegacyContextClient:
+    async def __aenter__(self) -> Self:
         """Enter the fake legacy client context."""
         return self
 
@@ -145,7 +145,7 @@ class _LegacyContextClient:
 class _LegacyErrorClient(_LegacyContextClient):
     """Legacy client stub that fails while entering the context."""
 
-    async def __aenter__(self) -> _LegacyErrorClient:
+    async def __aenter__(self) -> Self:
         """Raise a controller error on connection."""
         raise OmadaClientError("legacy failed")
 
@@ -207,7 +207,7 @@ def _request(
 
 def _grant(*, status_value: GrantStatus = GrantStatus.PENDING) -> AccessGrant:
     """Create an access grant suitable for route helper tests."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return AccessGrant(
         mac="AA:BB:CC:DD:EE:FF",
         device_id="AA:BB:CC:DD:EE:FF",
@@ -361,7 +361,7 @@ async def test_rebuild_runtime_after_save_reports_failures(monkeypatch: pytest.M
 
     async def no_runtime(config: OmadaConfig, logger: Any) -> None:
         """Return no runtime config from the fake builder."""
-        return None
+        return
 
     monkeypatch.setattr("captive_portal.config.omada_config.build_omada_config", no_runtime)
     assert await omada_settings_helpers.rebuild_runtime_after_save(config, state) == (
@@ -501,7 +501,7 @@ async def test_health_readiness_handles_database_errors() -> None:
 
 def test_booking_window_and_duplicate_branches(db_session: Session) -> None:
     """Booking helpers reject early, ended, and duplicate grants."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with pytest.raises(BookingOutsideWindowError, match="begins"):
         bookings._check_booking_window(now + timedelta(hours=2), now + timedelta(hours=3), 0, now)
     with pytest.raises(BookingOutsideWindowError, match="ended"):
@@ -534,8 +534,8 @@ def test_booking_match_errors_and_debug_logs(db_session: Session) -> None:
         integration_id="calendar.test",
         event_index=0,
         slot_code="1234",
-        start_utc=datetime.now(timezone.utc),
-        end_utc=datetime.now(timezone.utc) + timedelta(hours=1),
+        start_utc=datetime.now(UTC),
+        end_utc=datetime.now(UTC) + timedelta(hours=1),
         raw_attributes="{}",
     )
     match = bookings._BookingMatch(event=event, integration=HAIntegrationConfig(integration_id="x"))
@@ -655,11 +655,11 @@ async def test_orchestration_dispatch_and_adapter_resolution(
 
     def factory_with_request(request: Request) -> None:
         """Factory accepting the request returns no adapter."""
-        return None
+        return
 
     def factory_without_request() -> None:
         """Factory without request exercises TypeError fallback."""
-        return None
+        return
 
     assert _resolve_omada_adapter(factory_with_request, request) is None
     assert _resolve_omada_adapter(factory_without_request, request) is None
@@ -773,7 +773,7 @@ async def test_authorize_booking_selects_integration_for_device_vlan(
     db_session: Session, device_vid: str, expected_integration: str
 ) -> None:
     """Colliding booking codes resolve to the device's own VLAN."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for integration_id, vlan, start_offset in (
         ("calendar.vlan_63", 63, timedelta(hours=-6)),
         ("calendar.vlan_61", 61, timedelta(minutes=-10)),

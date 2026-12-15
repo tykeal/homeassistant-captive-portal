@@ -8,10 +8,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from tests.route_helpers import route_paths
-
 from captive_portal.config.settings import AppSettings
 from captive_portal.guest_app import create_guest_app
+from tests.route_helpers import route_paths
 
 
 @pytest.fixture

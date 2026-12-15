@@ -96,9 +96,11 @@ async def test_discover_rejects_invalid_controller_url_without_request(
     base_url: str,
 ) -> None:
     """Invalid controller URLs raise before any HTTP client is opened."""
-    with patch("httpx.AsyncClient") as async_client:
-        with pytest.raises(OmadaClientError, match="Invalid Omada controller URL"):
-            await discover_controller_id(base_url)
+    with (
+        patch("httpx.AsyncClient") as async_client,
+        pytest.raises(OmadaClientError, match="Invalid Omada controller URL"),
+    ):
+        await discover_controller_id(base_url)
 
     async_client.assert_not_called()
 
@@ -117,9 +119,11 @@ async def test_discover_error_code_nonzero() -> None:
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=False)
 
-    with patch("httpx.AsyncClient", return_value=mock_client):
-        with pytest.raises(OmadaClientError, match="Controller info request failed"):
-            await discover_controller_id("https://controller:443")
+    with (
+        patch("httpx.AsyncClient", return_value=mock_client),
+        pytest.raises(OmadaClientError, match="Controller info request failed"),
+    ):
+        await discover_controller_id("https://controller:443")
 
 
 @pytest.mark.asyncio
@@ -136,9 +140,11 @@ async def test_discover_missing_omadac_id() -> None:
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=False)
 
-    with patch("httpx.AsyncClient", return_value=mock_client):
-        with pytest.raises(OmadaClientError, match="omadacId not found"):
-            await discover_controller_id("https://controller:443")
+    with (
+        patch("httpx.AsyncClient", return_value=mock_client),
+        pytest.raises(OmadaClientError, match="omadacId not found"),
+    ):
+        await discover_controller_id("https://controller:443")
 
 
 @pytest.mark.asyncio
@@ -155,9 +161,11 @@ async def test_discover_malformed_result_raises_client_error() -> None:
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=False)
 
-    with patch("httpx.AsyncClient", return_value=mock_client):
-        with pytest.raises(OmadaClientError, match="omadacId not found"):
-            await discover_controller_id("https://controller:443")
+    with (
+        patch("httpx.AsyncClient", return_value=mock_client),
+        pytest.raises(OmadaClientError, match="omadacId not found"),
+    ):
+        await discover_controller_id("https://controller:443")
 
 
 @pytest.mark.asyncio
@@ -169,9 +177,11 @@ async def test_discover_http_error() -> None:
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=False)
 
-    with patch("httpx.AsyncClient", return_value=mock_client):
-        with pytest.raises(OmadaClientError, match="HTTP 500"):
-            await discover_controller_id("https://controller:443")
+    with (
+        patch("httpx.AsyncClient", return_value=mock_client),
+        pytest.raises(OmadaClientError, match="HTTP 500"),
+    ):
+        await discover_controller_id("https://controller:443")
 
 
 @pytest.mark.asyncio
@@ -182,9 +192,11 @@ async def test_discover_connection_error() -> None:
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=False)
 
-    with patch("httpx.AsyncClient", return_value=mock_client):
-        with pytest.raises(OmadaClientError, match="Connection error"):
-            await discover_controller_id("https://controller:443")
+    with (
+        patch("httpx.AsyncClient", return_value=mock_client),
+        pytest.raises(OmadaClientError, match="Connection error"),
+    ):
+        await discover_controller_id("https://controller:443")
 
 
 @pytest.mark.asyncio
@@ -201,6 +213,8 @@ async def test_discover_invalid_json() -> None:
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=False)
 
-    with patch("httpx.AsyncClient", return_value=mock_client):
-        with pytest.raises(OmadaClientError, match="Invalid JSON"):
-            await discover_controller_id("https://controller:443")
+    with (
+        patch("httpx.AsyncClient", return_value=mock_client),
+        pytest.raises(OmadaClientError, match="Invalid JSON"),
+    ):
+        await discover_controller_id("https://controller:443")

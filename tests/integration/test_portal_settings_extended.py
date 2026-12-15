@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
-from captive_portal.models.admin_user import AdminUser, AdminRole
+from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.models.portal_config import PortalConfig
 
 

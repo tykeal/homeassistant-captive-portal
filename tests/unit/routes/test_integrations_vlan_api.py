@@ -6,15 +6,15 @@
 Tests T025-T030: CRUD operations with allowed_vlans field.
 """
 
-import pytest
 from uuid import uuid4
 
+import pytest
 from pydantic import ValidationError
 
 from captive_portal.api.routes.integrations import (
     IntegrationConfigCreate,
-    IntegrationConfigUpdate,
     IntegrationConfigResponse,
+    IntegrationConfigUpdate,
 )
 from captive_portal.models.ha_integration_config import (
     HAIntegrationConfig,

@@ -4,7 +4,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Self
 
 import pytest
 
@@ -26,7 +27,7 @@ class ClosingClientDouble(OmadaLegacyClient):
         self.enter_count = 0
         self.post_count = 0
 
-    async def __aenter__(self) -> ClosingClientDouble:
+    async def __aenter__(self) -> Self:
         """Open a managed client session."""
         self.enter_count += 1
         await super().__aenter__()
@@ -55,7 +56,7 @@ async def test_managed_legacy_adapter_reopens_between_calls() -> None:
     client = ClosingClientDouble()
     adapter = OmadaLegacyAdapter(client=client, site_id="Default")
 
-    await adapter.authorize("AA:BB:CC:DD:EE:FF", datetime.now(timezone.utc))
+    await adapter.authorize("AA:BB:CC:DD:EE:FF", datetime.now(UTC))
     await adapter.revoke("AA:BB:CC:DD:EE:FF")
 
     assert client.enter_count == 2

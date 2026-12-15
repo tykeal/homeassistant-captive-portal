@@ -10,7 +10,6 @@ import hashlib
 import hmac as hmac_mod
 import logging
 import time
-from typing import Optional
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -24,9 +23,9 @@ from captive_portal.security.hmac_csrf import (
 
 def _make_request(
     *,
-    form_data: Optional[dict[str, str]] = None,
-    headers: Optional[dict[str, str]] = None,
-    query_params: Optional[dict[str, str]] = None,
+    form_data: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
+    query_params: dict[str, str] | None = None,
     method: str = "POST",
 ) -> AsyncMock:
     """Build a mock Request with optional form data and headers.

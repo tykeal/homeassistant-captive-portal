@@ -3,7 +3,7 @@
 
 """Integration tests for admin list filtering and pagination."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -52,8 +52,8 @@ def sample_grants(db_session: Session) -> Any:
         AccessGrant(
             device_id="test-device-active",
             mac="AA:BB:CC:DD:EE:01",
-            start_utc=datetime.now(timezone.utc) - timedelta(hours=1),
-            end_utc=datetime.now(timezone.utc) + timedelta(hours=1),
+            start_utc=datetime.now(UTC) - timedelta(hours=1),
+            end_utc=datetime.now(UTC) + timedelta(hours=1),
             booking_ref="ACTIVE001",
         )
     )
@@ -63,8 +63,8 @@ def sample_grants(db_session: Session) -> Any:
         AccessGrant(
             device_id="test-device-expired",
             mac="AA:BB:CC:DD:EE:02",
-            start_utc=datetime.now(timezone.utc) - timedelta(hours=3),
-            end_utc=datetime.now(timezone.utc) - timedelta(hours=1),
+            start_utc=datetime.now(UTC) - timedelta(hours=3),
+            end_utc=datetime.now(UTC) - timedelta(hours=1),
             booking_ref="EXPIRED001",
         )
     )
@@ -74,8 +74,8 @@ def sample_grants(db_session: Session) -> Any:
         AccessGrant(
             device_id="test-device-future",
             mac="AA:BB:CC:DD:EE:03",
-            start_utc=datetime.now(timezone.utc) + timedelta(hours=1),
-            end_utc=datetime.now(timezone.utc) + timedelta(hours=3),
+            start_utc=datetime.now(UTC) + timedelta(hours=1),
+            end_utc=datetime.now(UTC) + timedelta(hours=3),
             booking_ref="FUTURE001",
         )
     )
@@ -125,8 +125,8 @@ class TestAdminListFilters:
             end_utc_str = grant["end_utc"].replace("Z", "+00:00")
             end_utc = datetime.fromisoformat(end_utc_str)
             if end_utc.tzinfo is None:
-                end_utc = end_utc.replace(tzinfo=timezone.utc)
-            assert end_utc > datetime.now(timezone.utc)
+                end_utc = end_utc.replace(tzinfo=UTC)
+            assert end_utc > datetime.now(UTC)
 
     def test_filter_grants_by_status_expired(
         self, authenticated_client: Any, sample_grants: Any
@@ -143,8 +143,8 @@ class TestAdminListFilters:
             end_utc_str = grant["end_utc"].replace("Z", "+00:00")
             end_utc = datetime.fromisoformat(end_utc_str)
             if end_utc.tzinfo is None:
-                end_utc = end_utc.replace(tzinfo=timezone.utc)
-            assert end_utc <= datetime.now(timezone.utc)
+                end_utc = end_utc.replace(tzinfo=UTC)
+            assert end_utc <= datetime.now(UTC)
 
     @pytest.mark.skip(reason="integration_id filter not implemented yet")
     def test_filter_grants_by_integration_id(
@@ -218,8 +218,8 @@ class TestAdminListFilters:
             end_utc_str = grant["end_utc"].replace("Z", "+00:00")
             end_utc = datetime.fromisoformat(end_utc_str)
             if end_utc.tzinfo is None:
-                end_utc = end_utc.replace(tzinfo=timezone.utc)
-            assert end_utc > datetime.now(timezone.utc)
+                end_utc = end_utc.replace(tzinfo=UTC)
+            assert end_utc > datetime.now(UTC)
 
     def test_filter_invalid_status(self, authenticated_client: Any) -> None:
         """Invalid status filter should return 422."""

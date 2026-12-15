@@ -22,7 +22,6 @@ import logging
 import secrets
 import time
 from dataclasses import dataclass, field
-from typing import Optional
 from urllib.parse import urlparse
 
 from fastapi import HTTPException, Request, status
@@ -120,7 +119,7 @@ class HMACCSRFProtection:
     cross-site token replay.
     """
 
-    def __init__(self, config: Optional[HMACCSRFConfig] = None) -> None:
+    def __init__(self, config: HMACCSRFConfig | None = None) -> None:
         """Initialize HMAC CSRF protection.
 
         Args:
@@ -174,14 +173,14 @@ class HMACCSRFProtection:
             decoded = base64.urlsafe_b64decode(
                 raw_token.encode(),
             ).decode()
-        except Exception:
+        except ValueError:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Invalid CSRF token encoding",
             )
 
         parts = decoded.rsplit(".", 1)
-        if len(parts) != 2:  # noqa: PLR2004
+        if len(parts) != 2:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Malformed CSRF token",
@@ -203,7 +202,7 @@ class HMACCSRFProtection:
 
         # Verify timestamp
         payload_parts = payload.split(":")
-        if len(payload_parts) != 2:  # noqa: PLR2004
+        if len(payload_parts) != 2:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Malformed CSRF token payload",
@@ -290,7 +289,7 @@ class HMACCSRFProtection:
                 detail="CSRF origin validation failed",
             )
 
-    async def _extract_request_token(self, request: Request) -> Optional[str]:
+    async def _extract_request_token(self, request: Request) -> str | None:
         """Extract CSRF token from header, form body, or query string.
 
         The query-string path is restricted to GET requests and exists

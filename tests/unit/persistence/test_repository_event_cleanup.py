@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for RentalControlEventRepository cleanup helpers."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlmodel import Session, select
@@ -37,7 +37,7 @@ def _make_event(
 @pytest.mark.asyncio
 async def test_delete_events_older_than_removes_matching_rows(db_session: Session) -> None:
     """Deleting stale events removes only rows older than the cutoff."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     stale_event = _make_event(
         db_session,
         event_index=0,
@@ -66,7 +66,7 @@ async def test_delete_events_older_than_returns_zero_when_nothing_matches(
     db_session: Session,
 ) -> None:
     """Deleting with no stale rows returns zero and keeps existing events."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     recent_event = _make_event(
         db_session,
         event_index=0,

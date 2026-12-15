@@ -20,7 +20,6 @@ from captive_portal.models.ha_integration_config import (
     IdentifierAttr,
 )
 
-
 _CABIN_STATES: list[dict[str, Any]] = [
     {
         "entity_id": "calendar.rental_control_cabin_a",

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -112,7 +112,7 @@ def test_rate_limiter_retry_after_allows_empty_and_expired() -> None:
     """Retry-after returns None when no current attempt blocks the IP."""
     limiter = RateLimiter(max_attempts=1, window_seconds=1)
     assert limiter.get_retry_after_seconds("192.0.2.10") is None
-    limiter._attempts["192.0.2.10"].append(datetime.now(timezone.utc) - timedelta(seconds=5))
+    limiter._attempts["192.0.2.10"].append(datetime.now(UTC) - timedelta(seconds=5))
     assert limiter.get_retry_after_seconds("192.0.2.10") is None
 
 
@@ -191,7 +191,7 @@ async def _ok_app(scope: Any, receive: Any, send: Any) -> None:
 
 def _expired_session() -> SessionData:
     """Create an already expired session data object."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return SessionData(
         admin_id=uuid4(),
         created_utc=now - timedelta(hours=2),

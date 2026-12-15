@@ -30,4 +30,3 @@ class TestBookingCodeIntegrationUnavailable:
         """Integration exists but is disabled."""
         # This test will be relevant when we add enabled/disabled flag
         # For now, just document the expectation
-        pass

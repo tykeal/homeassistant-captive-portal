@@ -5,15 +5,15 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, Self, cast
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI, HTTPException, Request, Response, status
-from fastapi.testclient import TestClient
 from fastapi.responses import RedirectResponse
+from fastapi.testclient import TestClient
 from sqlalchemy.engine import Engine
 from sqlmodel import Session
 
@@ -137,7 +137,7 @@ def _event(
     end_delta: timedelta = timedelta(hours=1),
 ) -> RentalControlEvent:
     """Persist and return a Rental Control event."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     event = RentalControlEvent(
         integration_id=integration_id,
         event_index=0,
@@ -662,7 +662,7 @@ class _LegacyRuntimeClient:
         """Accept legacy client keyword arguments."""
         self.kwargs = kwargs
 
-    async def __aenter__(self) -> _LegacyRuntimeClient:
+    async def __aenter__(self) -> Self:
         """Enter the fake legacy client context."""
         return self
 
@@ -673,14 +673,14 @@ class _LegacyRuntimeClient:
 class _GenericLegacyErrorClient(_LegacyRuntimeClient):
     """Legacy client that raises a non-Omada exception."""
 
-    async def __aenter__(self) -> _GenericLegacyErrorClient:
+    async def __aenter__(self) -> Self:
         """Raise a generic connection error."""
         raise RuntimeError("unexpected")
 
 
 def _grant_for_routes() -> AccessGrant:
     """Create a grant for direct route helper tests."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return AccessGrant(
         mac="AA:BB:CC:DD:EE:FF",
         device_id="AA:BB:CC:DD:EE:FF",
@@ -853,7 +853,7 @@ async def test_grant_and_omada_remaining_branches(
     result = await grants._revoke_with_controller(FailingRevokeAdapter(), _grant_for_routes())  # type: ignore[arg-type]
     assert result.controller_error is not None
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     future_grant = AccessGrant(
         mac="AA:BB:CC:DD:EE:FF",
         device_id="AA:BB:CC:DD:EE:FF",

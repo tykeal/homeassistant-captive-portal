@@ -9,7 +9,7 @@ access grants using the Post/Redirect/Get (PRG) pattern.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, cast
 from uuid import UUID
@@ -60,9 +60,9 @@ def _recompute_status(grant: AccessGrant, now: datetime) -> str:
     start = grant.start_utc
     end = grant.end_utc
     if start.tzinfo is None:
-        start = start.replace(tzinfo=timezone.utc)
+        start = start.replace(tzinfo=UTC)
     if end.tzinfo is None:
-        end = end.replace(tzinfo=timezone.utc)
+        end = end.replace(tzinfo=UTC)
     if now < start:
         return "pending"
     if now >= end:
@@ -92,7 +92,7 @@ async def get_grants(
     need_csrf_cookie = existing_token is None
     csrf_token: str = existing_token if existing_token is not None else csrf.generate_token()
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     status_filter = request.query_params.get("status", "")
     success_message = request.query_params.get("success")

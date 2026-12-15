@@ -57,9 +57,11 @@ def test_invalid_option_value_ignored_with_warning(
 
     try:
         env_clear = {k: v for k, v in os.environ.items() if not k.startswith("CP_")}
-        with patch.dict(os.environ, env_clear, clear=True):
-            with caplog.at_level(logging.WARNING):
-                settings = AppSettings.load(options_path=path)
+        with (
+            patch.dict(os.environ, env_clear, clear=True),
+            caplog.at_level(logging.WARNING),
+        ):
+            settings = AppSettings.load(options_path=path)
 
         # Invalid log_level ignored → default
         assert settings.log_level == "info"

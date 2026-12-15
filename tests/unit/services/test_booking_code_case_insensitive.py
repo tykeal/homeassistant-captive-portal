@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for booking code case-insensitive validation (D10)."""
 
-from datetime import datetime, timedelta, timezone
-from typing import Generator
+from collections.abc import Generator
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -57,8 +57,8 @@ def sample_event(
         slot_code="ABC123",  # Mixed case
         slot_name="John Doe",
         last_four="1234",
-        start_utc=datetime.now(timezone.utc),
-        end_utc=datetime.now(timezone.utc),
+        start_utc=datetime.now(UTC),
+        end_utc=datetime.now(UTC),
         raw_attributes="{}",
     )
     test_db_session.add(event)
@@ -166,8 +166,8 @@ def test_booking_code_respects_identifier_attr_slot_name(
         slot_code="999999",
         slot_name="Jane Smith",  # Mixed case
         last_four="5678",
-        start_utc=datetime.now(timezone.utc),
-        end_utc=datetime.now(timezone.utc),
+        start_utc=datetime.now(UTC),
+        end_utc=datetime.now(UTC),
         raw_attributes="{}",
     )
     test_db_session.add(event)
@@ -192,7 +192,7 @@ def test_booking_code_prefers_active_event_when_code_reused(
     """Prefer the active booking when multiple events share a code."""
     from captive_portal.services.booking_code_validator import BookingCodeValidator
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expired_event = RentalControlEvent(
         integration_id=sample_integration.integration_id,
         event_index=0,
@@ -233,7 +233,7 @@ def test_booking_code_prefers_nearest_future_event_when_no_active_match(
     """Prefer the soonest upcoming booking when no active event matches."""
     from captive_portal.services.booking_code_validator import BookingCodeValidator
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expired_event = RentalControlEvent(
         integration_id=sample_integration.integration_id,
         event_index=0,
@@ -286,5 +286,5 @@ def test_booking_code_normalizes_aware_datetimes_to_utc() -> None:
 
     normalized_time = BookingCodeValidator._ensure_timezone_aware(pacific_time)
 
-    assert normalized_time == datetime(2026, 6, 5, 19, 0, tzinfo=timezone.utc)
-    assert normalized_time.tzinfo == timezone.utc
+    assert normalized_time == datetime(2026, 6, 5, 19, 0, tzinfo=UTC)
+    assert normalized_time.tzinfo == UTC

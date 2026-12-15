@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test HA integration entity mapping model."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -36,7 +36,7 @@ def test_entity_mapping_identifier_attr_enum() -> None:
 
 def test_entity_mapping_last_sync_utc() -> None:
     """Last sync timestamp must be UTC."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     config = HAIntegrationConfig(
         integration_id="test",
         last_sync_utc=now,
