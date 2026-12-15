@@ -71,14 +71,13 @@ class HAPoller:
                     self.max_backoff_seconds,
                 )
 
-                logger.error(
+                logger.exception(
                     "HA polling error",
                     extra={
                         "error": str(exc),
                         "error_count": self._error_count,
                         "backoff_seconds": backoff,
                     },
-                    exc_info=True,
                 )
 
                 await asyncio.sleep(backoff)

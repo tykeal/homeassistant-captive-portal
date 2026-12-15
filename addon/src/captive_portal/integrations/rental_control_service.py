@@ -87,10 +87,9 @@ class RentalControlService:
             except Exception:
                 had_failures = True
                 session.rollback()
-                logger.error(
+                logger.exception(
                     "Failed to process integration",
                     extra={"integration_id": config.integration_id},
-                    exc_info=True,
                 )
 
         if not had_failures:
