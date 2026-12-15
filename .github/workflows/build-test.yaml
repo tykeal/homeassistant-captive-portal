@@ -109,7 +109,7 @@ jobs:
             while true; do
               if ! keys=$(gh cache list --repo "$REPO" \
                 --key "$prefix" --limit 100 \
-                --json key --jq '.[].key' 2>&1); then
+                --json key --jq '[.[].key] | unique | .[]' 2>&1); then
                 echo "::warning::Failed to list caches" \
                   "for prefix '$prefix': $keys"
                 echo "Warning: failed to list caches for" \
@@ -128,6 +128,10 @@ jobs:
                   echo "Deleted cache: $key"
                   deleted=$((deleted + 1))
                   batch_deleted=$((batch_deleted + 1))
+                elif [[ "$delete_out" == *"Could not find a cache"* ]]; then
+                  # Gone since listing (e.g. evicted or removed by
+                  # another run); nothing left to delete.
+                  echo "Already deleted: $key"
                 else
                   echo "::warning::Failed to delete" \
                     "cache '$key': $delete_out"
