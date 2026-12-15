@@ -378,3 +378,79 @@ jobs:
           # The issue-label bypass needs an issues-reading token; keep
           # the gate decided by repository content and .grype.yaml.
           bypass-enabled: 'false'
+
+  # Builds the add-on image the same way the release workflow does,
+  # without pushing, so Dockerfile, base image or locked dependency
+  # breakage (e.g. a package without a musllinux wheel) shows up on
+  # the pull request instead of when a tag is cut. aarch64 builds on
+  # a native ARM runner, so no QEMU emulation is involved.
+  container-build:
+    name: 'Build ${{ matrix.arch }} Container'
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: 'amd64'
+            os: 'ubuntu-24.04'
+          - arch: 'aarch64'
+            os: 'ubuntu-24.04-arm'
+    env:
+      # yamllint disable-line rule:line-length
+      IMAGE: "ghcr.io/${{ github.repository_owner }}/${{ matrix.arch }}-homeassistant-captive-portal"
+    steps:
+      # yamllint disable-line rule:line-length
+      - uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411  # v2.19.4
+        with:
+          egress-policy: 'audit'
+
+      # yamllint disable-line rule:line-length
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: 'Determine base image'
+        id: 'base-image'
+        shell: bash
+        env:
+          MATRIX_ARCH: "${{ matrix.arch }}"
+        run: |
+          # Read build_from for this architecture. awk rather than yq,
+          # which the ARM runner image does not guarantee.
+          BUILD_FROM=$(awk -v key="${MATRIX_ARCH}:" \
+            '/^build_from:/ {in_map = 1; next}
+             in_map && /^[^ ]/ {in_map = 0}
+             in_map && $1 == key {print $2}' addon/build.yaml)
+          if [ -z "${BUILD_FROM}" ] || [ "${BUILD_FROM}" = "null" ]; then
+            echo "::error::No build_from for ${MATRIX_ARCH}"
+            exit 1
+          fi
+          echo "build_from=${BUILD_FROM}" >> "$GITHUB_OUTPUT"
+
+      - name: 'Build container image'
+        # yamllint disable-line rule:line-length
+        uses: home-assistant/builder/actions/build-image@4de35182ce1e329181bffcbcc84d33db5e2c7e10  # 2026.06.0
+        with:
+          arch: ${{ matrix.arch }}
+          # Required by the action but only used to log in when
+          # pushing, which never happens here.
+          container-registry-password: ${{ github.token }}
+          context: 'addon'
+          image: ${{ env.IMAGE }}
+          image-tags: 'pr-check'
+          version: '0.0.0.dev0'
+          push: 'false'
+          load: 'true'
+          build-args: |
+            BUILD_FROM=${{ steps.base-image.outputs.build_from }}
+
+      - name: 'Smoke test container image'
+        shell: bash
+        run: |
+          # Import the application inside the built image
+          docker run --rm --entrypoint /app/.venv/bin/python \
+            "${IMAGE}:pr-check" \
+            -c 'import captive_portal, captive_portal.app; print("ok")'
