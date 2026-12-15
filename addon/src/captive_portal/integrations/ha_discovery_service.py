@@ -89,11 +89,7 @@ def _is_rental_control_calendar(entity: dict[str, Any]) -> bool:
     if _RENTAL_CONTROL_PLATFORM in entity_id:
         return True
     friendly = _entity_attributes(entity).get("friendly_name", "")
-    if isinstance(friendly, str) and friendly.startswith(
-        _RENTAL_CONTROL_FRIENDLY_PREFIX,
-    ):
-        return True
-    return False
+    return isinstance(friendly, str) and friendly.startswith(_RENTAL_CONTROL_FRIENDLY_PREFIX)
 
 
 def _entity_attributes(entity: dict[str, Any]) -> dict[str, Any]:

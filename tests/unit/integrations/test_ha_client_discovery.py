@@ -70,9 +70,11 @@ async def test_get_all_states_http_401_raises_auth_error() -> None:
     client = HAClient(base_url="http://supervisor/core/api", token="bad_token")
     mock_get = AsyncMock(return_value=mock_response)
 
-    with patch.object(client.client, "get", mock_get):
-        with pytest.raises(HAAuthenticationError) as exc_info:
-            await client.get_all_states()
+    with (
+        patch.object(client.client, "get", mock_get),
+        pytest.raises(HAAuthenticationError) as exc_info,
+    ):
+        await client.get_all_states()
 
     assert exc_info.value.user_message
     assert "bad_token" not in str(exc_info.value)
@@ -93,9 +95,8 @@ async def test_get_all_states_http_500_raises_server_error() -> None:
     client = HAClient(base_url="http://supervisor/core/api", token="test_token")
     mock_get = AsyncMock(return_value=mock_response)
 
-    with patch.object(client.client, "get", mock_get):
-        with pytest.raises(HAServerError) as exc_info:
-            await client.get_all_states()
+    with patch.object(client.client, "get", mock_get), pytest.raises(HAServerError) as exc_info:
+        await client.get_all_states()
 
     assert exc_info.value.user_message
 
@@ -115,9 +116,8 @@ async def test_get_all_states_http_502_raises_server_error() -> None:
     client = HAClient(base_url="http://supervisor/core/api", token="test_token")
     mock_get = AsyncMock(return_value=mock_response)
 
-    with patch.object(client.client, "get", mock_get):
-        with pytest.raises(HAServerError):
-            await client.get_all_states()
+    with patch.object(client.client, "get", mock_get), pytest.raises(HAServerError):
+        await client.get_all_states()
 
 
 @pytest.mark.asyncio
@@ -129,9 +129,11 @@ async def test_get_all_states_connect_error_raises_connection_error() -> None:
     client = HAClient(base_url="http://supervisor/core/api", token="test_token")
     mock_get = AsyncMock(side_effect=httpx.ConnectError("Connection refused"))
 
-    with patch.object(client.client, "get", mock_get):
-        with pytest.raises(HAConnectionError) as exc_info:
-            await client.get_all_states()
+    with (
+        patch.object(client.client, "get", mock_get),
+        pytest.raises(HAConnectionError) as exc_info,
+    ):
+        await client.get_all_states()
 
     assert exc_info.value.user_message
     assert "Connection refused" not in str(exc_info.value)
@@ -146,9 +148,11 @@ async def test_get_all_states_timeout_raises_timeout_error() -> None:
     client = HAClient(base_url="http://supervisor/core/api", token="test_token")
     mock_get = AsyncMock(side_effect=httpx.TimeoutException("Read timed out"))
 
-    with patch.object(client.client, "get", mock_get):
-        with pytest.raises(HATimeoutError) as exc_info:
-            await client.get_all_states()
+    with (
+        patch.object(client.client, "get", mock_get),
+        pytest.raises(HATimeoutError) as exc_info,
+    ):
+        await client.get_all_states()
 
     assert exc_info.value.user_message
 
@@ -202,9 +206,11 @@ async def test_get_entity_registry_protocol_error_raises_connection_error() -> N
     client = HAClient(base_url="http://supervisor/core/api", token="test_token")
     mock_get = AsyncMock(side_effect=httpx.ProtocolError("malformed response"))
 
-    with patch.object(client.client, "get", mock_get):
-        with pytest.raises(HAConnectionError) as exc_info:
-            await client.get_entity_registry()
+    with (
+        patch.object(client.client, "get", mock_get),
+        pytest.raises(HAConnectionError) as exc_info,
+    ):
+        await client.get_entity_registry()
 
     assert exc_info.value.user_message == "Cannot connect to Home Assistant"
     assert exc_info.value.detail == "malformed response"

@@ -143,10 +143,9 @@ async def test_app_lifespan_disposes_engine_on_init_failure(
     monkeypatch.setattr(app_module, "init_db", fail_init)
     monkeypatch.setattr(app_module, "dispose_engine", dispose)
 
-    with _without_root_handlers():
-        with pytest.raises(RuntimeError, match="init failed"):
-            async with app_module._make_lifespan(AppSettings(db_path=":memory:"))(FastAPI()):
-                pass
+    with _without_root_handlers(), pytest.raises(RuntimeError, match="init failed"):
+        async with app_module._make_lifespan(AppSettings(db_path=":memory:"))(FastAPI()):
+            pass
 
     assert disposed is True
 
@@ -178,9 +177,8 @@ def test_app_lifespan_logs_configured_omada(
     monkeypatch.setattr(app_module.HAPoller, "stop", AsyncMock())
     app = app_module.create_app(settings=AppSettings(db_path=":memory:"))
 
-    with caplog.at_level(logging.INFO, logger="captive_portal"):
-        with TestClient(app):
-            assert app.state.omada_config.base_url == "https://omada.example"
+    with caplog.at_level(logging.INFO, logger="captive_portal"), TestClient(app):
+        assert app.state.omada_config.base_url == "https://omada.example"
 
     assert "Omada controller configured" in caplog.text
 
@@ -262,12 +260,9 @@ async def test_guest_lifespan_disposes_engine_on_init_failure(
     monkeypatch.setattr(guest_module, "init_db", fail_init)
     monkeypatch.setattr(guest_module, "dispose_engine", dispose)
 
-    with _without_root_handlers():
-        with pytest.raises(RuntimeError, match="guest init failed"):
-            async with guest_module._make_guest_lifespan(AppSettings(db_path=":memory:"))(
-                FastAPI()
-            ):
-                pass
+    with _without_root_handlers(), pytest.raises(RuntimeError, match="guest init failed"):
+        async with guest_module._make_guest_lifespan(AppSettings(db_path=":memory:"))(FastAPI()):
+            pass
 
     assert disposed is True
 

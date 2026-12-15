@@ -64,9 +64,8 @@ class TestGracefulDegradation:
         from captive_portal.app import create_app
 
         app = create_app(settings=settings)
-        with caplog.at_level(logging.WARNING):
-            with TestClient(app):
-                pass
+        with caplog.at_level(logging.WARNING), TestClient(app):
+            pass
 
         error_records = [
             r for r in caplog.records if r.levelno >= logging.ERROR and "omada" in r.message.lower()

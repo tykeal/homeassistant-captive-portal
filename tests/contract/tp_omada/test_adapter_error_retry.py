@@ -77,12 +77,14 @@ class TestOmadaAdapterRetry:
         client._client = mock_http
         client._csrf_token = "test-token"
 
-        with patch(
-            "captive_portal.controllers.tp_omada.legacy_client.asyncio.sleep",
-            new_callable=AsyncMock,
+        with (
+            patch(
+                "captive_portal.controllers.tp_omada.legacy_client.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+            pytest.raises(OmadaRetryExhaustedError),
         ):
-            with pytest.raises(OmadaRetryExhaustedError):
-                await client.post_with_retry("/extportal/auth", {"clientMac": "AA:BB:CC:DD:EE:FF"})
+            await client.post_with_retry("/extportal/auth", {"clientMac": "AA:BB:CC:DD:EE:FF"})
 
     @pytest.mark.asyncio
     async def test_authorize_does_not_retry_on_4xx_errors(self) -> None:
@@ -213,17 +215,19 @@ class TestOmadaAdapterRetry:
             """Capture sleep delays."""
             sleep_delays.append(delay)
 
-        with patch(
-            "captive_portal.controllers.tp_omada.legacy_client.asyncio.sleep",
-            side_effect=mock_sleep,
+        with (
+            patch(
+                "captive_portal.controllers.tp_omada.legacy_client.asyncio.sleep",
+                side_effect=mock_sleep,
+            ),
+            pytest.raises(OmadaRetryExhaustedError),
         ):
-            with pytest.raises(OmadaRetryExhaustedError):
-                await client.post_with_retry(
-                    "/extportal/auth",
-                    {"clientMac": "test"},
-                    max_retries=4,
-                    backoff_ms=[1000, 2000, 4000, 8000],
-                )
+            await client.post_with_retry(
+                "/extportal/auth",
+                {"clientMac": "test"},
+                max_retries=4,
+                backoff_ms=[1000, 2000, 4000, 8000],
+            )
 
         # Verify backoff delays: 1s, 2s, 4s (3 retries between 4 attempts)
         assert len(sleep_delays) == 3

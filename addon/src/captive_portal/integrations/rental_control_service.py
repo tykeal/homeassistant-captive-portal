@@ -329,9 +329,8 @@ class RentalControlService:
             return identifier
 
         # Fallback logic
-        if integration_config.identifier_attr != IdentifierAttr.SLOT_CODE:
-            if event.slot_code:
-                return event.slot_code
+        if integration_config.identifier_attr != IdentifierAttr.SLOT_CODE and event.slot_code:
+            return event.slot_code
 
         if event.slot_name:
             return event.slot_name

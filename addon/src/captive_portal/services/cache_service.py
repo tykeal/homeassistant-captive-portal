@@ -102,7 +102,7 @@ class CacheService:
             prefix: Key prefix to match (e.g., 'controller:')
         """
         async with self._lock:
-            keys_to_remove = [k for k in self._cache.keys() if k.startswith(prefix)]
+            keys_to_remove = [k for k in self._cache if k.startswith(prefix)]
             for key in keys_to_remove:
                 del self._cache[key]
 

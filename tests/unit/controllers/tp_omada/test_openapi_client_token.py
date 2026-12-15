@@ -191,12 +191,14 @@ async def test_transient_http_errors_raise_retry_exhausted() -> None:
         transport=httpx.MockTransport(handler),
     )
 
-    with patch(
-        "captive_portal.controllers.tp_omada.openapi_client.asyncio.sleep",
-        new_callable=AsyncMock,
+    with (
+        patch(
+            "captive_portal.controllers.tp_omada.openapi_client.asyncio.sleep",
+            new_callable=AsyncMock,
+        ),
+        pytest.raises(OmadaRetryExhaustedError),
     ):
-        with pytest.raises(OmadaRetryExhaustedError):
-            await client.get("/openapi/v1/0123456789ab/sites")
+        await client.get("/openapi/v1/0123456789ab/sites")
 
 
 @pytest.mark.asyncio

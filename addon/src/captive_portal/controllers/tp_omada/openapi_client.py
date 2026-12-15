@@ -203,18 +203,17 @@ class OpenApiClient:
         Returns:
             Access token string.
         """
-        async with self:
-            async with self.token_state.lock:
-                if self._has_fresh_token() and self.token_state.access_token:
-                    return self.token_state.access_token
-                grant_type = (
-                    # aislop-ignore-next-line ai-slop/hardcoded-id -- OAuth grant type
-                    "refresh_token" if self.token_state.refresh_token else "client_credentials"
-                )
-                await self._post_token(grant_type)
-                if not self.token_state.access_token:
-                    raise OmadaAuthenticationError("OpenAPI token cache was not populated")
+        async with self, self.token_state.lock:
+            if self._has_fresh_token() and self.token_state.access_token:
                 return self.token_state.access_token
+            grant_type = (
+                # aislop-ignore-next-line ai-slop/hardcoded-id -- OAuth grant type
+                "refresh_token" if self.token_state.refresh_token else "client_credentials"
+            )
+            await self._post_token(grant_type)
+            if not self.token_state.access_token:
+                raise OmadaAuthenticationError("OpenAPI token cache was not populated")
+            return self.token_state.access_token
 
     async def refresh_after_auth_failure(self) -> None:
         """Refresh token state after OpenAPI rejects a cached token.
@@ -224,18 +223,17 @@ class OpenApiClient:
         those 401/403 responses, refresh once and let the original
         operation retry without switching backends.
         """
-        async with self:
-            async with self.token_state.lock:
-                self.token_state.access_token = None
-                self.token_state.expires_at_monotonic = 0.0
-                if self.token_state.refresh_token:
-                    try:
-                        await self._post_token("refresh_token")
-                        return
-                    except OmadaAuthenticationError:
-                        self.token_state.refresh_token = None
-                # aislop-ignore-next-line ai-slop/hardcoded-id -- OAuth grant type
-                await self._post_token("client_credentials")
+        async with self, self.token_state.lock:
+            self.token_state.access_token = None
+            self.token_state.expires_at_monotonic = 0.0
+            if self.token_state.refresh_token:
+                try:
+                    await self._post_token("refresh_token")
+                    return
+                except OmadaAuthenticationError:
+                    self.token_state.refresh_token = None
+            # aislop-ignore-next-line ai-slop/hardcoded-id -- OAuth grant type
+            await self._post_token("client_credentials")
 
     async def auth_headers(self) -> dict[str, str]:
         """Return OpenAPI authentication headers.
