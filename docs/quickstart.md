@@ -88,7 +88,7 @@ docker run -d \
 3. **Run**
    ```bash
    uv run --project addon uvicorn captive_portal.app:create_app \
-     --factory --host 0.0.0.0 --port 8080
+     --factory --host 0.0.0.0 --port 8080 --env-file .env
    ```
 
 ## Configuration Options

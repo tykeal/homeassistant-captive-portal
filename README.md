@@ -149,7 +149,7 @@ uv run --project addon pre-commit run -a
 cp .env.example .env
 # Edit .env with your settings
 uv run --project addon uvicorn captive_portal.app:create_app --factory \
-  --host 0.0.0.0 --port 8080
+  --host 0.0.0.0 --port 8080 --env-file .env
 ```
 
 Access admin UI at `http://localhost:8080/admin` (standalone) or via the
