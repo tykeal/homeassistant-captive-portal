@@ -39,7 +39,7 @@ jobs:
       - name: "Gather repository metadata"
         id: repo-metadata
         # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/repository-metadata-action@88b21cb7f6f1772e3a2a4d729451635ca5f5486a  # v0.2.2
+        uses: lfreleng-actions/repository-metadata-action@86d18dcd5df51e60696015616d78bb30eff2abad  # v0.6.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           github_summary: 'true'
@@ -81,7 +81,7 @@ jobs:
       - name: 'Verify pushed tag'
         id: 'tag-validate'
         # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/tag-validate-action@1a6e6001c79f2a014401984f3fad50251215b355  # v1.3.0
+        uses: lfreleng-actions/tag-validate-action@0f6cfc3bec38914de7d84e740fe89eac76a3ab97  # v1.4.0
         with:
           token: "${{ secrets.GITHUB_TOKEN }}"
           require_type: 'semver'
@@ -155,7 +155,7 @@ jobs:
       - name: 'Build Python project'
         id: 'python-build'
         # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/python-build-action@97cf36d2a5914c94761408545d154c983024de1d  # v2.0.0
+        uses: lfreleng-actions/python-build-action@3225e9a582af8d11db6e5053c5c725f681319f70  # v2.2.1
         with:
           sigstore_sign: true
           attestations: true
@@ -237,7 +237,7 @@ jobs:
 
       - name: "Audit dependencies ${{ matrix.python-version }}"
         # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/python-audit-action@fcb1b2e0cdbe19edf11057e598138f3d57f2b249  # v0.3.1
+        uses: lfreleng-actions/python-audit-action@ce437f3be74580ebe58ce7ea56cb97c45d2321c3  # v0.6.9
         with:
           python_version: "${{ matrix.python-version }}"
           path_prefix: 'addon/'
@@ -265,7 +265,7 @@ jobs:
       - name: "Generate SBOM"
         id: sbom
         # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/python-sbom-action@60648e3351a48617d40f68ccb1f143e050f74c96  # v0.1.1
+        uses: lfreleng-actions/python-sbom-action@639001a0def8109e045818dfb3ee82cf602657af  # v0.1.4
         with:
           include_dev: "false"
           sbom_format: "both"
@@ -742,7 +742,7 @@ jobs:
 
       - name: 'Attach artefacts to release'
         # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/release-assets-action@22a6302f3d1775e4a192c45235cc7833a2781b12  # v0.1.1
+        uses: lfreleng-actions/release-assets-action@93cdb55d4a7894b806288b12d9df384976b28c62  # v0.1.7
         with:
           # yamllint disable-line rule:line-length
           asset_paths: '["${{ needs.python-build.outputs.artefact_path }}/**", "release-assets/**"]'
