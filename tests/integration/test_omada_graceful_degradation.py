@@ -47,8 +47,9 @@ class TestGracefulDegradation:
     def test_adapter_returns_none_when_unconfigured(self) -> None:
         """get_omada_adapter should return None without Omada config."""
         settings = AppSettings(db_path=":memory:")
-        from captive_portal.app import create_app
         from unittest.mock import MagicMock
+
+        from captive_portal.app import create_app
 
         app = create_app(settings=settings)
         with TestClient(app):

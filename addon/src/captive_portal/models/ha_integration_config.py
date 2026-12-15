@@ -9,8 +9,8 @@ from uuid import UUID, uuid4
 
 from pydantic import field_validator
 from sqlalchemy import Column
-from sqlmodel import Field, SQLModel
 from sqlmodel import JSON as SA_JSON
+from sqlmodel import Field, SQLModel
 
 
 class IdentifierAttr(str, Enum):

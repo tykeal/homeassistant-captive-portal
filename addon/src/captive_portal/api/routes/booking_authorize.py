@@ -5,7 +5,7 @@
 import logging
 from collections.abc import Generator
 from datetime import datetime, timedelta, timezone
-from typing import Optional, cast, Any
+from typing import Any, Optional, cast
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status

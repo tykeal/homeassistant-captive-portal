@@ -20,7 +20,6 @@ from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.services.grant_service import GrantService
 from captive_portal.utils.metrics import MetricsCollector
 
-
 DISCONNECT_P95_LIMIT_SECONDS = 30.0
 
 

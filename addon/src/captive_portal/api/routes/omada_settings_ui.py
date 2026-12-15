@@ -24,11 +24,21 @@ from captive_portal._version import __version__
 from captive_portal.api.routes.admin_redirects import safe_admin_redirect
 from captive_portal.api.routes.omada_settings_helpers import (
     OmadaFormData,
-    client_secret_changed_for_audit as _client_secret_changed_for_audit,
-    omada_runtime_error_message as _omada_runtime_error_message,
     rebuild_runtime_after_save,
+)
+from captive_portal.api.routes.omada_settings_helpers import (
+    client_secret_changed_for_audit as _client_secret_changed_for_audit,
+)
+from captive_portal.api.routes.omada_settings_helpers import (
+    omada_runtime_error_message as _omada_runtime_error_message,
+)
+from captive_portal.api.routes.omada_settings_helpers import (
     set_runtime_omada_config as _set_runtime_omada_config,
+)
+from captive_portal.api.routes.omada_settings_helpers import (
     test_omada_connection as _test_omada_connection,
+)
+from captive_portal.api.routes.omada_settings_helpers import (
     validate_omada_form as _validate_omada_form,
 )
 from captive_portal.models.admin_user import AdminUser

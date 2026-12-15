@@ -6,8 +6,9 @@
 Tests T011-T015a: booking authorization flow with VLAN isolation.
 """
 
-import pytest
 from uuid import uuid4
+
+import pytest
 
 from captive_portal.models.ha_integration_config import HAIntegrationConfig
 from captive_portal.services.vlan_validation_service import VlanValidationService

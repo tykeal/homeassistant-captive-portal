@@ -6,7 +6,7 @@ import json
 from typing import Optional
 
 from pydantic import field_validator
-from sqlmodel import Column, Field, SQLModel, TEXT
+from sqlmodel import TEXT, Column, Field, SQLModel
 
 
 class PortalConfig(SQLModel, table=True):

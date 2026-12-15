@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.engine import Engine
 from sqlmodel import Session
 
+from captive_portal.api.routes.vouchers_ui import BulkResult, format_bulk_message
 from captive_portal.models.admin_user import AdminUser
 from captive_portal.models.voucher import Voucher, VoucherStatus
 from captive_portal.persistence.database import get_session
@@ -33,9 +34,6 @@ from captive_portal.security.session_middleware import (
     SessionMiddleware,
     SessionStore,
 )
-
-from captive_portal.api.routes.vouchers_ui import BulkResult, format_bulk_message
-
 
 # ---------------------------------------------------------------------------
 # Fixtures

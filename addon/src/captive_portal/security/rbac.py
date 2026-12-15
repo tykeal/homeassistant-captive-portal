@@ -5,6 +5,7 @@ Minimal placeholder consumed by future middleware. Tests will import ROLE_ACTION
 """
 
 from __future__ import annotations
+
 from typing import Dict, Set
 
 # Stable role names

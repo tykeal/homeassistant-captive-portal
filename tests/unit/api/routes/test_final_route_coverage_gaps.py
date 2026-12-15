@@ -29,12 +29,10 @@ from captive_portal.api.routes import (
     portal_settings_ui,
     vouchers_ui,
 )
-from captive_portal.api.routes.guest_authorization import (
-    context as guest_context,
-    controller as guest_controller,
-    form as guest_form,
-    orchestration as guest_orchestration,
-)
+from captive_portal.api.routes.guest_authorization import context as guest_context
+from captive_portal.api.routes.guest_authorization import controller as guest_controller
+from captive_portal.api.routes.guest_authorization import form as guest_form
+from captive_portal.api.routes.guest_authorization import orchestration as guest_orchestration
 from captive_portal.api.routes.vouchers_purge_ui import purge_confirm as _purge_confirm
 from captive_portal.controllers.tp_omada.dependencies import get_omada_adapter
 from captive_portal.controllers.tp_omada.legacy_adapter import OmadaLegacyAdapter

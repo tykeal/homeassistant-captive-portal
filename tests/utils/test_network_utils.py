@@ -5,9 +5,9 @@
 """Tests for network utility functions."""
 
 import logging
-import pytest
 from unittest.mock import Mock
 
+import pytest
 from fastapi import Request
 
 from captive_portal.utils.network_utils import get_client_ip, validate_mac_address

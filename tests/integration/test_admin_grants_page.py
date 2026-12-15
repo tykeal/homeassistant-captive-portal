@@ -22,7 +22,6 @@ from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.models.admin_user import AdminUser
 from captive_portal.security.password_hashing import hash_password
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------

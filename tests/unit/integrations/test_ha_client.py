@@ -68,6 +68,7 @@ async def test_ha_client_authentication_header() -> None:
 async def test_ha_client_handles_http_errors() -> None:
     """Test client handles HTTP errors gracefully."""
     import httpx
+
     from captive_portal.integrations.ha_client import HAClient
 
     mock_response = MagicMock()

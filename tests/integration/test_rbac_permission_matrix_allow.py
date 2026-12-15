@@ -5,9 +5,11 @@
 Each test includes a docstring so interrogate counts it toward coverage.
 """
 
+from typing import List, Tuple
+
 import pytest
 from fastapi.testclient import TestClient
-from typing import List, Tuple
+
 from captive_portal.app import create_app
 
 app = create_app()

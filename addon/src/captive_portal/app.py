@@ -18,10 +18,10 @@ from sqlmodel import Session
 
 from captive_portal._version import __version__
 from captive_portal.config.settings import AppSettings
+from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
 from captive_portal.integrations.ha_client import HAClient
 from captive_portal.integrations.ha_poller import HAPoller
 from captive_portal.integrations.rental_control_service import RentalControlService
-from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
 from captive_portal.persistence.database import (
     create_db_engine,
     dispose_engine,
@@ -287,6 +287,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         raise RuntimeError(msg % _THEMES_DIR)
 
     # Register routes
+    from captive_portal import middleware
     from captive_portal.api.routes import (
         admin_accounts,
         admin_auth,
@@ -308,7 +309,6 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         vouchers,
         vouchers_ui,
     )
-    from captive_portal import middleware
 
     app.include_router(admin_accounts.router)
     app.include_router(admin_auth.router)

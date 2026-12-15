@@ -3,6 +3,7 @@
 """Captive Portal application package."""
 
 from typing import Optional
+
 from fastapi import FastAPI
 
 # Lazy import to avoid circular dependency during test collection

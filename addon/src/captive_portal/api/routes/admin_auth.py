@@ -11,8 +11,8 @@ Implements:
 - Bootstrap initial admin account (first-run only)
 """
 
+from typing import Any, Optional, cast
 from uuid import UUID
-from typing import cast, Optional, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr

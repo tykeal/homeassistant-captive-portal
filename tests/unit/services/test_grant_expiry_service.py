@@ -12,8 +12,8 @@ import pytest
 from sqlalchemy.engine import Engine
 from sqlmodel import Session
 
-from captive_portal.controllers.tp_omada.base_client import OmadaClientError
 from captive_portal.controllers.tp_omada.adapter_protocol import OmadaControllerAdapter
+from captive_portal.controllers.tp_omada.base_client import OmadaClientError
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.services.grant_expiry_service import GrantExpiryService
 

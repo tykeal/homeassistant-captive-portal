@@ -5,7 +5,7 @@
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import List, cast, Any
+from typing import Any, List, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status

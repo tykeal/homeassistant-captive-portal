@@ -4,6 +4,7 @@
 """Tests for argon2 password hashing with OWASP parameters."""
 
 import pytest
+
 from captive_portal.security.password_hashing import (
     hash_password,
     verify_password,

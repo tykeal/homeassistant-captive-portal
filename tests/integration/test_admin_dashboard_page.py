@@ -25,7 +25,6 @@ from captive_portal.models.ha_integration_config import HAIntegrationConfig
 from captive_portal.models.voucher import Voucher, VoucherStatus
 from captive_portal.security.password_hashing import hash_password
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------

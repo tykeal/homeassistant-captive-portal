@@ -3,13 +3,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for VlanValidationService."""
 
+from uuid import uuid4
+
 from captive_portal.models.ha_integration_config import HAIntegrationConfig
 from captive_portal.models.voucher import Voucher
 from captive_portal.services.vlan_validation_service import (
     VlanValidationService,
 )
-from uuid import uuid4
-
 
 # ── T006: parse_vid tests ──────────────────────────────────────────
 

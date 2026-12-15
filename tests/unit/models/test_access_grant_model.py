@@ -4,7 +4,6 @@
 
 from datetime import datetime, timedelta, timezone
 
-
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
 
 

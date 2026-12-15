@@ -14,7 +14,6 @@ from captive_portal.integrations.ha_discovery_service import (
     DiscoveryResult,
 )
 
-
 # ---------------------------------------------------------------------------
 # DiscoveredIntegration — field types & defaults
 # ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@
 """API routes for Home Assistant integration configuration (admin-only)."""
 
 import logging
-from typing import Optional, cast, Any
+from typing import Any, Optional, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -14,7 +14,6 @@ from captive_portal.integrations.ha_discovery_service import (
     DiscoveryResult,
     HADiscoveryService,
 )
-
 from captive_portal.models.ha_integration_config import (
     HAIntegrationConfig,
     IdentifierAttr,

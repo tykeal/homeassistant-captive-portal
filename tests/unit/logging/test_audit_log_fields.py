@@ -17,7 +17,6 @@ from sqlmodel import Session, select
 from captive_portal.models.audit_log import AuditLog
 from captive_portal.services.audit_service import AuditService
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

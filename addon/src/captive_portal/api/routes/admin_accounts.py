@@ -11,8 +11,8 @@ Implements:
 - Delete admin accounts
 """
 
+from typing import Any, Optional, cast
 from uuid import UUID
-from typing import cast, Optional, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr

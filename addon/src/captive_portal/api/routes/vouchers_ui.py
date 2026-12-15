@@ -26,8 +26,8 @@ from captive_portal.api.routes.vouchers_bulk_ui import (
     bulk_create_vouchers,
     bulk_delete_vouchers,
     bulk_revoke_vouchers,
-    router as bulk_router,
 )
+from captive_portal.api.routes.vouchers_bulk_ui import router as bulk_router
 from captive_portal.api.routes.vouchers_common import (
     BulkCreateParams,
     BulkResult,
@@ -39,8 +39,8 @@ from captive_portal.api.routes.vouchers_common import (
 from captive_portal.api.routes.vouchers_purge_ui import (
     purge_confirm,
     purge_preview,
-    router as purge_router,
 )
+from captive_portal.api.routes.vouchers_purge_ui import router as purge_router
 from captive_portal.models.voucher import Voucher, VoucherStatus
 from captive_portal.persistence.database import get_session
 from captive_portal.persistence.repositories import (

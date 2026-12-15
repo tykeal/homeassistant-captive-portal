@@ -12,8 +12,8 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI, HTTPException, Request, Response, status
-from fastapi.testclient import TestClient
 from fastapi.responses import RedirectResponse
+from fastapi.testclient import TestClient
 from sqlalchemy.engine import Engine
 from sqlmodel import Session
 

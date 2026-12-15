@@ -15,9 +15,8 @@ import shutil
 import socket
 import subprocess
 import time
-from contextlib import closing
-
 from collections.abc import Generator
+from contextlib import closing
 
 import pytest
 

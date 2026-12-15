@@ -22,7 +22,6 @@ from captive_portal.models.admin_user import AdminUser
 from captive_portal.models.voucher import Voucher, VoucherStatus
 from captive_portal.security.password_hashing import hash_password
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------

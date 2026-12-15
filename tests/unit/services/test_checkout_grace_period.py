@@ -6,7 +6,6 @@
 
 from datetime import datetime, timedelta, timezone
 
-
 from captive_portal.services.grant_service import calculate_grant_end_with_grace
 
 

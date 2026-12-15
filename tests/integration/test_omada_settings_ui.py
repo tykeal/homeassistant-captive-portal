@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
-from captive_portal.models.admin_user import AdminUser, AdminRole
+from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.models.omada_config import OmadaConfig
 
 _TEST_RUNTIME = OmadaRuntimeConfig(

@@ -5,8 +5,8 @@
 """Unified code service for auto-detecting voucher vs booking codes."""
 
 import re
-from enum import Enum
 from dataclasses import dataclass
+from enum import Enum
 
 
 class CodeType(str, Enum):

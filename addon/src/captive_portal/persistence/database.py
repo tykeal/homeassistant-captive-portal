@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
-from sqlmodel import create_engine, Session, SQLModel
+from sqlmodel import Session, SQLModel, create_engine
 
 # Import all models to ensure they're registered with SQLModel metadata
 from captive_portal.models.access_grant import AccessGrant

@@ -15,13 +15,16 @@ from fastapi.templating import Jinja2Templates
 from sqlmodel import Session, select
 
 from captive_portal._version import __version__
+from captive_portal.api.routes.guest_authorization import controller as _controller
+from captive_portal.api.routes.guest_authorization import mac_address as _mac_address
 from captive_portal.api.routes.guest_authorization.context import (
     GuestAuthorizationDependencies,
     GuestOmadaParams,
 )
-from captive_portal.api.routes.guest_authorization import controller as _controller
 from captive_portal.api.routes.guest_authorization.errors import (
     add_security_headers as _add_security_headers,
+)
+from captive_portal.api.routes.guest_authorization.errors import (
     sanitize_error_message as _sanitize_error_message,
 )
 from captive_portal.api.routes.guest_authorization.form import (
@@ -30,7 +33,6 @@ from captive_portal.api.routes.guest_authorization.form import (
     log_get_submission_debug,
     render_authorize_form,
 )
-from captive_portal.api.routes.guest_authorization import mac_address as _mac_address
 from captive_portal.api.routes.guest_authorization.orchestration import (
     GuestGetSubmissionProviders,
     _handle_get_submission,

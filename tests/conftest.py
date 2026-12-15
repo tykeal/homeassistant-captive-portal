@@ -18,8 +18,8 @@ from captive_portal.persistence import database
 @pytest.fixture
 def db_engine() -> Generator[Engine, None, None]:
     """Create test database engine (temporary file-based SQLite)."""
-    import tempfile
     import os
+    import tempfile
 
     # Create a temporary database file
     fd, db_path = tempfile.mkstemp(suffix=".db")
