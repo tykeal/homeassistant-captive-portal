@@ -1,25 +1,6 @@
 # SPDX-FileCopyrightText: 2025 Andrew Grimberg
 # SPDX-License-Identifier: Apache-2.0
 
-[tool.uv.workspace]
-members = ["addon"]
-
-[tool.uv.sources]
-captive-portal = { workspace = true }
-
-[dependency-groups]
-dev = [
-    "captive-portal",
-    "pytest",
-    "pytest-cov",
-    "anyio",
-    "ruff",
-    "mypy",
-    "types-PyYAML",
-    "pytest-asyncio>=1.2.0",
-    "tbump>=6.11.0",
-]
-
 [tool.ruff]
 line-length = 100
 

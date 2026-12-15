@@ -33,9 +33,11 @@ tests/
 ## Commands
 
 ```bash
-uv run pytest
-uv run ruff check .
-uv run mypy addon/src/captive_portal
+uv sync --project addon --all-extras
+uv run --project addon pytest tests/ --cov=captive_portal \
+  --cov-config=addon/pyproject.toml
+uv run --project addon ruff check addon/src tests
+uv run --project addon pre-commit run mypy -a
 ```
 
 ## Code Style

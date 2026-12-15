@@ -118,21 +118,29 @@ See [docs/addon/config.md](docs/addon/config.md) for complete reference.
 ```bash
 git clone https://github.com/tykeal/homeassistant-captive-portal.git
 cd homeassistant-captive-portal
-uv sync
-pre-commit install
+uv sync --project addon --all-extras
+uv run --project addon pre-commit install
 ```
+
+The Python project lives in `addon/` and `addon/uv.lock` is the only
+lockfile; it is also what the add-on image installs from. Run `uv` with
+`--project addon` from the repository root (or run it from inside
+`addon/`). Running `uv sync` or `uv lock` at the repository root
+without `--project addon` only creates a stray, git-ignored root
+`uv.lock`; do not use it.
 
 ### Running Tests
 
 ```bash
-# Unit + integration tests
-uv run pytest
+# Unit + integration tests with the coverage gate
+uv run --project addon pytest tests/ \
+  --cov=captive_portal --cov-config=addon/pyproject.toml
 
 # Type checking
-uv run mypy src/ tests/
+uv run --project addon pre-commit run mypy -a
 
 # Linting
-pre-commit run -a
+uv run --project addon pre-commit run -a
 ```
 
 ### Running Locally
@@ -140,7 +148,8 @@ pre-commit run -a
 ```bash
 cp .env.example .env
 # Edit .env with your settings
-uv run captive-portal
+uv run --project addon uvicorn captive_portal.app:create_app --factory \
+  --host 0.0.0.0 --port 8080
 ```
 
 Access admin UI at `http://localhost:8080/admin` (standalone) or via the

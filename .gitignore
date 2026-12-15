@@ -30,6 +30,8 @@ Thumbs.db
 .idea/
 
 # Generated files that can be recreated
+# addon/uv.lock is the only lockfile; a root lock is never valid
+/uv.lock
 addon/coverage.xml
 addon/src/captive_portal/_version.py
 captive_portal.egg-info/*

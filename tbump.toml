@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Andrew Grimberg
 # SPDX-License-Identifier: Apache-2.0
 
-# Usage: uv run tbump --no-tag --no-push <new_version>
+# Usage: uv run --project addon tbump --no-tag --no-push <new_version>
 #
 # IMPORTANT: Always use --no-tag and --no-push flags!
 # - Tags are created manually as annotated GPG-signed tags

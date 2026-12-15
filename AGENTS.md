@@ -217,19 +217,27 @@ Check `REUSE.toml` for file-type-specific header requirements.
 
 ## Testing Requirements
 
-The Python project lives under `custom_components/`. Run commands
-from the repository root using `uv`:
+The Python project lives under `addon/` and `addon/uv.lock` is the
+single lockfile (the add-on image installs from it). Tests live in the
+repository-root `tests/` directory. Run commands from the repository
+root with `uv --project addon` so uv uses the add-on project; a root
+`uv.lock` is never valid and is git-ignored:
 
-- Run tests before committing: `uv run pytest tests/`
-- Run linting before committing: `uv run ruff check custom_components/ tests/`
+- Install the development environment:
+  `uv sync --project addon --all-extras`
+- Run tests before committing:
+  `uv run --project addon pytest tests/ --cov=captive_portal --cov-config=addon/pyproject.toml`
+- Run linting before committing:
+  `uv run --project addon ruff check addon/src tests`
 - All tests must pass before pushing
 - New features should include appropriate test coverage
 
 ## Development Workflow Summary
 
 1. Make changes to code
-2. Run tests locally to verify: `uv run pytest tests/ -x -q`
-3. Run linting: `uv run ruff check custom_components/ tests/`
+2. Run tests locally to verify:
+   `uv run --project addon pytest tests/ -x -q`
+3. Run linting: `uv run --project addon ruff check addon/src tests`
 4. Stage changes: `git add <files>`
 5. Commit with sign-off and co-authorship:
 

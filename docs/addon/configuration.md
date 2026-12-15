@@ -72,7 +72,7 @@ The `/data/` directory is a persistent volume managed by the HA Supervisor
 
 ```bash
 CP_LOG_LEVEL=debug CP_DB_PATH=./dev.db CP_SESSION_IDLE_TIMEOUT=60 \
-  uv run uvicorn captive_portal.app:create_app --factory --host 0.0.0.0 --port 8080 --reload
+  uv run --project addon uvicorn captive_portal.app:create_app --factory --host 0.0.0.0 --port 8080 --reload
 ```
 
 ## Omada OpenAPI migration settings
