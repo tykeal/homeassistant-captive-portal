@@ -68,6 +68,24 @@ def _make_grant(
 class TestVoucherRepositoryPurge:
     """T009: Tests for purge repository methods."""
 
+    def test_non_utc_cutoff_is_converted_not_truncated(self, db_session: Session) -> None:
+        """A cutoff in another timezone compares by instant, not wall clock."""
+        changed = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+        _make_voucher(
+            db_session,
+            code="PRGTZ00001",
+            status=VoucherStatus.EXPIRED,
+            status_changed_utc=changed,
+        )
+        # 08:00 at UTC-05:00 is 13:00 UTC, one hour after the change.
+        # Discarding the offset would compare against 08:00 instead.
+        cutoff = datetime(2026, 1, 1, 8, 0, tzinfo=timezone(timedelta(hours=-5)))
+
+        repo = VoucherRepository(db_session)
+
+        assert repo.count_purgeable(cutoff) == 1
+        assert repo.get_purgeable_codes(cutoff) == ["PRGTZ00001"]
+
     def test_count_purgeable_returns_correct_count(self, db_session: Session) -> None:
         """Count only EXPIRED/REVOKED vouchers past cutoff."""
         cutoff = datetime.now(timezone.utc) - timedelta(days=30)
