@@ -180,7 +180,7 @@ class TestAdminSessionCSRF:
         """Cookie and header tokens must match."""
         from uuid import uuid4
 
-        client, csrf_token = authenticated_client
+        client, _csrf_token = authenticated_client
 
         # Use different token in header (use valid UUID to pass path validation)
         grant_id = uuid4()

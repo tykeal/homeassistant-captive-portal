@@ -9,7 +9,7 @@ import logging
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -83,7 +83,7 @@ class _CSRFFail(_CSRFPass):
 class _AuditRecorder:
     """Audit service replacement that records calls in memory."""
 
-    instances: list[_AuditRecorder] = []
+    instances: ClassVar[list[_AuditRecorder]] = []
 
     def __init__(self, session: Session | None = None) -> None:
         """Accept the route's optional session constructor argument."""

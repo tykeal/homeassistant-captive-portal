@@ -273,7 +273,7 @@ class TestFindAcrossIntegrationsMultipleIntegrations:
     ) -> None:
         """Whitespace is trimmed before lookup."""
         validator = BookingCodeValidator(test_db_session)
-        found_event, found_integration = validator.find_across_integrations("  second222  ")
+        found_event, _found_integration = validator.find_across_integrations("  second222  ")
 
         assert found_event is not None
         assert found_event.slot_code == "SECOND222"

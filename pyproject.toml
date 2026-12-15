@@ -20,11 +20,8 @@ extend-select = ["C901"]
 # Temporary: findings still being fixed rule-by-rule in follow-up
 # commits. Each commit removes the codes it resolves.
 ignore = [
-    "B023",
     "BLE001",
     "PLW1510",
-    "RUF012",
-    "RUF059",
     "S110",
     "TRY002",
     "TRY004",

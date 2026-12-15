@@ -238,13 +238,13 @@ class TestDiscoverHAUnreachable:
 class TestDiscoverNoSecretsLeaked:
     """Response body must never contain tokens or internal URLs."""
 
-    _SENSITIVE_PATTERNS = [
+    _SENSITIVE_PATTERNS = (
         re.compile(r"Bearer\s+\S+", re.IGNORECASE),
         re.compile(r"eyJ[A-Za-z0-9_-]+\.eyJ"),  # JWT-like
         re.compile(r"http://supervisor", re.IGNORECASE),
         re.compile(r"http://hassio", re.IGNORECASE),
         re.compile(r"http://localhost:\d+/api", re.IGNORECASE),
-    ]
+    )
 
     def test_successful_response_has_no_secrets(
         self,

@@ -100,7 +100,9 @@ class TestAdminSessionTimeout:
             for minutes in range(20, 480, 20):  # 20, 40, 60, ... 460 minutes (7h 40m)
                 time_n = now + timedelta(minutes=minutes)
                 mock_dt.now.return_value = time_n
-                mock_dt.side_effect = lambda *args, **kw: datetime(*args, **kw) if args else time_n
+                mock_dt.side_effect = lambda *args, _t=time_n, **kw: (
+                    datetime(*args, **kw) if args else _t
+                )
                 response = client.get("/api/grants")
                 # Should still be valid (within 8 hours and active)
                 assert response.status_code in (200, 204), f"Failed at {minutes} minutes"
@@ -127,7 +129,9 @@ class TestAdminSessionTimeout:
             for minutes in range(0, 8 * 60 + 10, 10):
                 time_n = now + timedelta(minutes=minutes)
                 mock_dt.now.return_value = time_n
-                mock_dt.side_effect = lambda *args, **kw: datetime(*args, **kw) if args else time_n
+                mock_dt.side_effect = lambda *args, _t=time_n, **kw: (
+                    datetime(*args, **kw) if args else _t
+                )
                 response = client.get("/api/grants")
 
                 if minutes >= 8 * 60:

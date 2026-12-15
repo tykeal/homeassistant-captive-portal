@@ -267,7 +267,7 @@ class TestProcessEvents:
     async def test_updates_last_sync_on_success(self, integration_config):
         """Successful sync updates last_sync_utc and resets stale_count."""
         integration_config.stale_count = 5
-        service, mock_client, mock_repo = _make_service(
+        service, mock_client, _mock_repo = _make_service(
             configs=[integration_config],
         )
         mock_client.get_all_states = AsyncMock(return_value=[])

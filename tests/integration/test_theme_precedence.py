@@ -29,7 +29,7 @@ _DEFAULT_PRIMARY = "#667eea"
 class TestDefaultTheme:
     """When no admin override is configured, the default theme must apply."""
 
-    _PAGES = ["/guest/authorize", "/guest/welcome", "/guest/error"]
+    _PAGES = ("/guest/authorize", "/guest/welcome", "/guest/error")
 
     def test_default_gradient_on_authorize(self, client: TestClient) -> None:
         """Authorize page uses the default gradient."""
