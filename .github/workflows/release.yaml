@@ -149,8 +149,11 @@ jobs:
           attestations: true
           path_prefix: 'addon/'
 
+  # Tests the exact dependency set committed in addon/uv.lock, which is
+  # what the add-on container installs. Releases gate on these
+  # locked tests so a broken upstream release cannot block a tag.
   python-tests:
-    name: 'Python Tests'
+    name: 'Python Tests (locked)'
     runs-on: 'ubuntu-latest'
     needs: 'python-build'
     strategy:
@@ -158,7 +161,7 @@ jobs:
       matrix: "${{ fromJson(needs.python-build.outputs.matrix_json) }}"
     permissions:
       contents: read
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       # yamllint disable-line rule:line-length
       - uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411  # v2.19.4
@@ -167,17 +170,37 @@ jobs:
 
       # yamllint disable-line rule:line-length
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
 
-      - name: "Symlink tests into addon prefix"
-        run: ln -s ../tests addon/tests
+      - name: 'Install uv'
+        # yamllint disable-line rule:line-length
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          # No cache in the release workflow: a cache written by a
+          # less trusted run must not feed a release build.
+          enable-cache: false
+          python-version: "${{ matrix.python-version }}"
+
+      - name: 'Install locked dependencies'
+        shell: bash
+        run: |
+          # Install locked dependencies
+          set -euo pipefail
+          # --locked fails on a stale addon/uv.lock instead of testing
+          # against a resolution nobody committed.
+          uv sync --locked --all-extras --project addon
 
       - name: "Python tests [pytest] ${{ matrix.python-version }}"
-        # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/python-test-action@4129c285f63e4d004b9e615b881f44cd63ba5f45  # v1.2.0
-        with:
-          python_version: "${{ matrix.python-version }}"
-          path_prefix: 'addon/'
-          tests_path: 'tests'
+        shell: bash
+        run: |
+          # Run tests with coverage; fail_under comes from
+          # addon/pyproject.toml [tool.coverage.report]
+          set -euo pipefail
+          uv run --project addon --no-sync pytest tests/ \
+            --cov=captive_portal \
+            --cov-config=addon/pyproject.toml \
+            --cov-report=term-missing:skip-covered
 
   python-audit:
     name: 'Python Audit'

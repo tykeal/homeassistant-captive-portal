@@ -30,7 +30,7 @@ def test_entity_mapping_identifier_attr_enum() -> None:
     with pytest.raises(ValueError):
         HAIntegrationConfig(
             integration_id="test",
-            identifier_attr="invalid_attr",  # type: ignore[arg-type]
+            identifier_attr="invalid_attr",
         )
 
 
