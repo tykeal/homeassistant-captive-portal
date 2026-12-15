@@ -3,12 +3,61 @@
 
 [tool.ruff]
 line-length = 100
+target-version = "py312"
+# The add-on package lives under addon/src; tell isort it is first-party.
+src = ["addon/src", "."]
+
+[tool.ruff.format]
+# Ruff 0.17 also formats Python blocks embedded in Markdown. The design
+# docs under specs/ contain illustrative (often partial) snippets, so
+# keep Markdown out of the formatter rather than rewrite historical docs.
+exclude = ["*.md"]
 
 [tool.ruff.lint]
-# Pin the rule set explicitly. Ruff 0.17 expanded its defaults from
-# pycodestyle/Pyflakes to several hundred rules; adopting more rules
-# should be a deliberate change rather than a side effect of an upgrade.
-select = ["E4", "E7", "E9", "F", "C901"]
+# Use Ruff's default rule set (expanded in 0.17) and keep the mccabe
+# complexity check, which is not part of the defaults.
+extend-select = ["C901"]
+# Temporary: findings still being fixed rule-by-rule in follow-up
+# commits. Each commit removes the codes it resolves.
+ignore = [
+    "B008",
+    "B023",
+    "BLE001",
+    "C401",
+    "C402",
+    "C408",
+    "FURB162",
+    "G201",
+    "I001",
+    "PIE790",
+    "PLR0402",
+    "PLR1711",
+    "PLW1510",
+    "PYI034",
+    "PYI035",
+    "PYI036",
+    "RET501",
+    "RUF012",
+    "RUF015",
+    "RUF022",
+    "RUF059",
+    "RUF100",
+    "S110",
+    "SIM102",
+    "SIM103",
+    "SIM117",
+    "SIM118",
+    "TRY002",
+    "TRY004",
+    "UP006",
+    "UP017",
+    "UP035",
+    "UP037",
+    "UP041",
+    "UP045",
+    "UP046",
+    "UP047",
+]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
