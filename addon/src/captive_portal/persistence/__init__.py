@@ -13,12 +13,12 @@ from captive_portal.persistence.repositories import (
 )
 
 __all__ = [
-    "create_db_engine",
-    "init_db",
-    "BaseRepository",
-    "VoucherRepository",
     "AccessGrantRepository",
     "AdminUserRepository",
     "AuditLogRepository",
+    "BaseRepository",
     "HAIntegrationConfigRepository",
+    "VoucherRepository",
+    "create_db_engine",
+    "init_db",
 ]

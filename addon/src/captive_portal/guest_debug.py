@@ -94,9 +94,7 @@ class DebugLoggingMiddleware:
 
         method = scope.get("method", "")
         path = scope.get("path", "")
-        headers = dict(
-            (k.decode("latin-1"), v.decode("latin-1")) for k, v in scope.get("headers", [])
-        )
+        headers = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope.get("headers", [])}
 
         logger.debug(
             "REQUEST  %s %s  User-Agent=%s  Content-Type=%s  Origin=%s  Referer=%s",
@@ -116,13 +114,10 @@ class DebugLoggingMiddleware:
             nonlocal status_code, response_headers
             if message["type"] == "http.response.start":
                 status_code = message.get("status", 0)
-                response_headers = dict(
-                    (
-                        k.decode("latin-1").lower(),
-                        v.decode("latin-1"),
-                    )
+                response_headers = {
+                    k.decode("latin-1").lower(): v.decode("latin-1")
                     for k, v in message.get("headers", [])
-                )
+                }
                 logger.debug(
                     "RESPONSE %s %s  status=%d  CSP=%s  X-Frame-Options=%s  Cache-Control=%s",
                     method,

@@ -60,7 +60,7 @@ async def test_openapi_revoke_posts_unauth_without_body() -> None:
     """OpenAPI revoke calls the documented unauth endpoint."""
     requests: list[httpx.Request] = []
     result = await _adapter(requests).revoke(mac="AA:BB:CC:DD:EE:FF")
-    unauth_request = [request for request in requests if request.url.path.endswith("/unauth")][0]
+    unauth_request = next(request for request in requests if request.url.path.endswith("/unauth"))
     assert unauth_request.content == b""
     assert result == {"success": True, "mac": "AA:BB:CC:DD:EE:FF"}
 

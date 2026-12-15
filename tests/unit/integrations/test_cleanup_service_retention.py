@@ -90,7 +90,6 @@ async def test_cleanup_runs_daily_at_3am():
     """Test that cleanup service can be scheduled for daily 3 AM runs."""
     # This will be tested via integration test with scheduler
     # Unit test confirms cleanup_expired_events logic only
-    pass
 
 
 @pytest.mark.asyncio

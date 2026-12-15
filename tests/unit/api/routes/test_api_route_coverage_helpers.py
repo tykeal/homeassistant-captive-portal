@@ -361,7 +361,7 @@ async def test_rebuild_runtime_after_save_reports_failures(monkeypatch: pytest.M
 
     async def no_runtime(config: OmadaConfig, logger: Any) -> None:
         """Return no runtime config from the fake builder."""
-        return None
+        return
 
     monkeypatch.setattr("captive_portal.config.omada_config.build_omada_config", no_runtime)
     assert await omada_settings_helpers.rebuild_runtime_after_save(config, state) == (
@@ -655,11 +655,11 @@ async def test_orchestration_dispatch_and_adapter_resolution(
 
     def factory_with_request(request: Request) -> None:
         """Factory accepting the request returns no adapter."""
-        return None
+        return
 
     def factory_without_request() -> None:
         """Factory without request exercises TypeError fallback."""
-        return None
+        return
 
     assert _resolve_omada_adapter(factory_with_request, request) is None
     assert _resolve_omada_adapter(factory_without_request, request) is None

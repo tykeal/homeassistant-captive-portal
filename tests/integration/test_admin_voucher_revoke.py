@@ -58,12 +58,12 @@ def _create_voucher(
     activated_utc: datetime | None = None,
 ) -> Voucher:
     """Persist a voucher for integration testing."""
-    kwargs: dict[str, Any] = dict(
-        code=code,
-        duration_minutes=duration_minutes,
-        status=status,
-        redeemed_count=redeemed_count,
-    )
+    kwargs: dict[str, Any] = {
+        "code": code,
+        "duration_minutes": duration_minutes,
+        "status": status,
+        "redeemed_count": redeemed_count,
+    }
     if created_utc is not None:
         kwargs["created_utc"] = created_utc
     if activated_utc is not None:

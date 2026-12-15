@@ -132,7 +132,7 @@ class _NoConfigResult:
 
     def first(self) -> None:
         """Return no portal configuration row."""
-        return None
+        return
 
 
 class _FailingPortalConfigSession:
@@ -642,7 +642,7 @@ async def test_integrations_and_settings_remaining_branches(
 
 async def _async_none(*args: Any, **kwargs: Any) -> None:
     """Return None from patched async helpers."""
-    return None
+    return
 
 
 @pytest.mark.asyncio

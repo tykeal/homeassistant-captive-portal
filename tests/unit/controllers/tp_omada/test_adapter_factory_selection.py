@@ -67,7 +67,7 @@ async def test_auto_falls_back_to_legacy_on_probe_failure(
 
     async def probe_failure(*_args: object) -> None:
         """Return failed probe result."""
-        return None
+        return
 
     monkeypatch.setattr(adapter_factory, "_probe_openapi", probe_failure)
     runtime = await select_omada_backend(_input(), logging.getLogger(__name__))
@@ -82,7 +82,7 @@ async def test_auto_probe_failure_without_legacy_reports_no_backend(
 
     async def probe_failure(*_args: object) -> None:
         """Return failed probe result."""
-        return None
+        return
 
     monkeypatch.setattr(adapter_factory, "_probe_openapi", probe_failure)
     with pytest.raises(OmadaBackendSelectionError, match="OpenAPI probe failed"):
@@ -119,7 +119,7 @@ async def test_forced_openapi_does_not_fallback(monkeypatch: pytest.MonkeyPatch)
 
     async def probe_failure(*_args: object) -> None:
         """Return failed probe result."""
-        return None
+        return
 
     monkeypatch.setattr(adapter_factory, "_probe_openapi", probe_failure)
     with pytest.raises(OmadaBackendSelectionError):

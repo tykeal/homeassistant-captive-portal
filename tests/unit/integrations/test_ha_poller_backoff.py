@@ -96,7 +96,6 @@ async def test_backoff_resets_on_success():
         call_count += 1
         if call_count <= 2:
             raise Exception("Temporary failure")
-        return None
 
     rental_service.process_events = AsyncMock(side_effect=mixed_results)
 
@@ -122,4 +121,4 @@ async def test_backoff_max_cap_300_seconds():
     """Test that backoff never exceeds 300 seconds (5 minutes)."""
     # This test verifies the max_backoff cap logic
     # In production: 60 → 120 → 240 → 300 (capped)
-    pass  # Logic tested in backoff calculation unit test
+    # Logic tested in backoff calculation unit test

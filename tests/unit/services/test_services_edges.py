@@ -93,7 +93,7 @@ async def test_audit_service_logs_grant_extension() -> None:
 
 def test_get_cache_creates_singleton(monkeypatch: pytest.MonkeyPatch) -> None:
     """The global cache helper lazily creates and reuses its singleton."""
-    import captive_portal.services.cache_service as cache_service
+    from captive_portal.services import cache_service
 
     monkeypatch.setattr(cache_service, "_cache_instance", None)
 
@@ -428,7 +428,7 @@ class _MissingGrantRepo:
 
     def get_by_id(self, _grant_id: Any) -> None:
         """Return no grant for any ID."""
-        return None
+        return
 
 
 @pytest.mark.asyncio

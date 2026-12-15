@@ -20,25 +20,17 @@ _logger = logging.getLogger("captive_portal.guest")
 class BookingNotFoundError(Exception):
     """Booking code not found in any event."""
 
-    pass
-
 
 class BookingOutsideWindowError(Exception):
     """Booking is outside the active time window."""
-
-    pass
 
 
 class DuplicateGrantError(Exception):
     """Active grant already exists for this booking."""
 
-    pass
-
 
 class IntegrationUnavailableError(Exception):
     """Integration is not available or configured."""
-
-    pass
 
 
 class BookingCodeValidator:

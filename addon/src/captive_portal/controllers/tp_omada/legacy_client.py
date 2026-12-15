@@ -28,13 +28,9 @@ class OmadaClientError(Exception):
 class OmadaAuthenticationError(OmadaClientError):
     """Raised when authentication with Omada controller fails."""
 
-    pass
-
 
 class OmadaRetryExhaustedError(OmadaClientError):
     """Raised when retry attempts are exhausted."""
-
-    pass
 
 
 def _response_result(data: dict[str, Any]) -> dict[str, Any]:

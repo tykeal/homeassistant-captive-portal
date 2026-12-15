@@ -22,19 +22,13 @@ from captive_portal.utils.time_utils import ceil_to_minute, floor_to_minute
 class VoucherCollisionError(Exception):
     """Raised when voucher code generation exhausts retry attempts."""
 
-    pass
-
 
 class VoucherRedemptionError(Exception):
     """Raised when voucher cannot be redeemed (expired, revoked, etc.)."""
 
-    pass
-
 
 class VoucherDeviceLimitError(VoucherRedemptionError):
     """Raised when voucher has reached max device limit."""
-
-    pass
 
 
 class VoucherNotFoundError(Exception):

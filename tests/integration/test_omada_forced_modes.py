@@ -40,7 +40,7 @@ async def test_forced_openapi_probe_failure_fails(monkeypatch: pytest.MonkeyPatc
 
     async def probe_failure(*_args: object) -> None:
         """Return failed probe result."""
-        return None
+        return
 
     monkeypatch.setattr(adapter_factory, "_probe_openapi", probe_failure)
     with pytest.raises(OmadaBackendSelectionError):

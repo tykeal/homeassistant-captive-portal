@@ -29,13 +29,9 @@ def calculate_grant_end_with_grace(booking_end: datetime, grace_minutes: int) ->
 class GrantNotFoundError(Exception):
     """Raised when grant ID not found."""
 
-    pass
-
 
 class GrantOperationError(Exception):
     """Raised when grant operation fails (e.g., revoke on revoked grant)."""
-
-    pass
 
 
 class GrantService:

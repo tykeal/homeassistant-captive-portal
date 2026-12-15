@@ -169,7 +169,6 @@ async def test_process_once_builds_adapter_once_for_batch(db_engine: Engine) -> 
         """Count adapter construction calls."""
         nonlocal build_calls
         build_calls += 1
-        return None
 
     service._build_adapter = build_adapter  # type: ignore[method-assign]
 
@@ -187,7 +186,6 @@ async def test_process_once_skips_adapter_when_no_grants(db_engine: Engine) -> N
         """Track unexpected adapter construction."""
         nonlocal build_calls
         build_calls += 1
-        return None
 
     service._build_adapter = build_adapter  # type: ignore[method-assign]
 

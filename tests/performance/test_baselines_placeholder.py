@@ -12,7 +12,6 @@ def test_voucher_redemption_latency_p95() -> None:
     # GIVEN: 50 concurrent voucher redemption requests
     # WHEN: measuring p95 response time
     # THEN: p95 <= 800ms
-    pass
 
 
 @pytest.mark.skip(reason="Performance baselines not yet established")
@@ -22,7 +21,6 @@ def test_admin_grants_list_latency_p95() -> None:
     # GIVEN: 500 grants in DB
     # WHEN: calling admin grants list API
     # THEN: p95 response time <= 1500ms
-    pass
 
 
 @pytest.mark.skip(reason="Performance baselines not yet established")
@@ -32,7 +30,6 @@ def test_controller_propagation_latency_p95() -> None:
     # GIVEN: grant creation request
     # WHEN: measuring time until controller confirms active
     # THEN: p95 <= 25s
-    pass
 
 
 @pytest.mark.skip(reason="Performance baselines not yet established")
@@ -42,7 +39,6 @@ def test_memory_rss_limit() -> None:
     # GIVEN: application under sustained load (200 concurrent requests)
     # WHEN: measuring RSS
     # THEN: max RSS <= 150MB
-    pass
 
 
 @pytest.mark.skip(reason="Performance baselines not yet established")
@@ -52,4 +48,3 @@ def test_cpu_utilization_limit() -> None:
     # GIVEN: 200 concurrent requests sustained for 1 minute
     # WHEN: measuring CPU utilization
     # THEN: 1-min average <= 60%
-    pass

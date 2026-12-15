@@ -65,7 +65,7 @@ def parse_allowed_vlans(
         return None
 
     try:
-        parsed_vlans = sorted(set(int(v.strip()) for v in allowed_vlans.split(",") if v.strip()))
+        parsed_vlans = sorted({int(v.strip()) for v in allowed_vlans.split(",") if v.strip()})
         for vid in parsed_vlans:
             if vid < 1 or vid > 4094:
                 raise ValueError(f"Invalid VLAN ID: {vid}")

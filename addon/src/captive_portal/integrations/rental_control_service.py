@@ -248,8 +248,8 @@ class RentalControlService:
 
         fallback_tz = ha_tz if ha_tz is not None else UTC
 
-        parsed_start = datetime.fromisoformat(start_str.replace("Z", "+00:00"))
-        parsed_end = datetime.fromisoformat(end_str.replace("Z", "+00:00"))
+        parsed_start = datetime.fromisoformat(start_str)
+        parsed_end = datetime.fromisoformat(end_str)
 
         # Convert to UTC – aware datetimes shift; naive ones assume HA tz
         if parsed_start.tzinfo is not None:

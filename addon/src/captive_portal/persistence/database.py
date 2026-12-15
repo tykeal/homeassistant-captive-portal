@@ -32,8 +32,8 @@ __all__ = [
     "Voucher",
     "create_db_engine",
     "dispose_engine",
-    "init_db",
     "get_session",
+    "init_db",
 ]
 
 # Global engine instance (initialized by application)

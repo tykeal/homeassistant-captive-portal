@@ -141,7 +141,6 @@ class TestAdminSessionTimeout:
         """Session timeout should be configurable via environment variables."""
         # This would test with different SESSION_IDLE_MINUTES and SESSION_MAX_HOURS
         # Implementation would read from config
-        pass
 
     def test_expired_session_returns_401_with_clear_message(
         self, authenticated_client: Any
@@ -204,13 +203,11 @@ class TestAdminSessionTimeout:
         """Session should store creation timestamp for absolute timeout."""
         # This tests internal session storage structure
         # Would verify AdminSession.created_utc is set correctly
-        pass
 
     def test_session_last_activity_timestamp_updated(self, authenticated_client: Any) -> None:
         """Session should update last_activity timestamp on each request."""
         # This tests internal session storage structure
         # Would verify AdminSession.last_activity_utc is updated
-        pass
 
     def test_concurrent_sessions_timeout_independently(self, app: Any, admin_user: Any) -> None:
         """Multiple sessions should timeout independently."""

@@ -84,7 +84,6 @@ async def test_poller_synchronized_batch():
     """Test that all integrations are polled in a synchronized batch."""
     # This will be tested via integration test with multiple integrations
     # Unit test confirms single batch processing
-    pass
 
 
 @pytest.mark.asyncio
