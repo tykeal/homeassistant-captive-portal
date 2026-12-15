@@ -24,8 +24,13 @@ jobs:
     # Delegate to the shared reusable workflow, which tolerates Dependabot's
     # truncated single-commit subjects for long dependency names that
     # otherwise trip validateSingleCommitMatchesPrTitle.
+    #
+    # Migrated from lfit/releng-reusable-workflows, which is retiring.
+    # The reusable's job is still named 'Semantic Pull Request', so the
+    # required check 'Semantic Pull Request / Semantic Pull Request'
+    # keeps its name.
     # yamllint disable-line rule:line-length
-    uses: lfit/releng-reusable-workflows/.github/workflows/reuse-semantic-pull-request.yaml@a3c4d8f99fe87e0f434b78fec69f34a74098565a  # v0.13.0
+    uses: lfreleng-actions/generic-workflows/.github/workflows/semantic-pull-request.yaml@7b5720020b61b6aead324badce794089cc2ae208  # v0.8.2
     permissions:
       contents: read
       pull-requests: read  # Gate step queries the PR API (avoids 403)
