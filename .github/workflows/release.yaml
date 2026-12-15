@@ -830,15 +830,65 @@ jobs:
             echo "already_promoted=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # Only the highest stable SemVer release may become GitHub's
+      # "Latest". A maintenance release tagged from support/** (e.g.
+      # v0.4.2 after v0.5.0 shipped) must not take the badge, or the
+      # releases page and /releases/latest would point users at an
+      # older line. Comparing versions rather than checking which
+      # branch holds the tagged commit also handles a hotfix cut from
+      # a support branch that is still the newest release.
+      - name: 'Decide whether release is latest'
+        id: 'latest'
+        if: steps.check-promoted.outputs.already_promoted == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          RELEASE_TAG: "${{ needs.tag-validate.outputs.tag }}"
+          REPOSITORY: "${{ github.repository }}"
+        run: |
+          # Decide whether release is latest
+          set -euo pipefail
+          stable_re='^v?[0-9]+\.[0-9]+\.[0-9]+$'
+          if ! [[ "${RELEASE_TAG}" =~ ${stable_re} ]]; then
+            echo "${RELEASE_TAG} is not a stable release; not latest"
+            echo "latest=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Published, non-prerelease releases. This release is still
+          # a draft, so add its tag explicitly.
+          published=$(gh api --paginate \
+            "repos/${REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select((.draft | not) and (.prerelease | not))
+              | .tag_name')
+          highest=$(
+            { printf '%s\n' "${published}"; echo "${RELEASE_TAG}"; } \
+              | grep -E "${stable_re}" | sed 's/^v//' | sort -V \
+              | tail -n 1
+          )
+          if [ "${RELEASE_TAG#v}" = "${highest}" ]; then
+            latest=true
+          else
+            latest=false
+          fi
+          echo "Highest stable release: ${highest}; latest=${latest}"
+          echo "latest=${latest}" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Latest release decision"
+            echo "Tag \`${RELEASE_TAG}\`, highest stable \`${highest}\`:" \
+              "latest=\`${latest}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: 'Promote draft release'
         id: 'promote-release'
         if: steps.check-promoted.outputs.already_promoted == 'false'
         # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/draft-release-promote-action@072990900b99030363d81d4131c2bf2855f07df0  # v0.1.4
+        uses: lfreleng-actions/draft-release-promote-action@b9e1fbf7c3ca0049dabc1a6d26f0be68a6bd99d8  # v0.1.8
         with:
           token: "${{ secrets.GITHUB_TOKEN }}"
           tag: "${{ needs.tag-validate.outputs.tag }}"
-          latest: true
+          # v0.1.7+ passes '--latest=false' explicitly; publishing a
+          # draft without it would make GitHub mark it Latest anyway.
+          latest: "${{ steps.latest.outputs.latest }}"
 
       - name: 'Set release URL for already promoted release'
         id: 'set-promoted-url'
