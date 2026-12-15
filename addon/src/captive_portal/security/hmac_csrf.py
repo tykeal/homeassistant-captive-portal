@@ -173,7 +173,7 @@ class HMACCSRFProtection:
             decoded = base64.urlsafe_b64decode(
                 raw_token.encode(),
             ).decode()
-        except Exception:
+        except ValueError:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Invalid CSRF token encoding",

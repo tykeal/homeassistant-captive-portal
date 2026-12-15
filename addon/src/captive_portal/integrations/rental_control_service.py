@@ -69,7 +69,7 @@ class RentalControlService:
         ha_tz_str = await self.ha_client.get_timezone()
         try:
             ha_tz: tzinfo = ZoneInfo(ha_tz_str)
-        except (KeyError, Exception):
+        except Exception:  # noqa: BLE001 - any bad HA timezone falls back to UTC
             logger.warning(
                 "Invalid HA timezone, falling back to UTC",
                 extra={"time_zone": ha_tz_str},

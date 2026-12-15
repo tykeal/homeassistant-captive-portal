@@ -109,7 +109,7 @@ async def test_omada_connection(app_state: Any) -> str | None:
     except OmadaClientError as exc:
         logger.warning("Omada connection test failed: %s", exc)
         return "error"
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - any failure means "not connected"
         logger.warning("Omada connection test error: %s", exc)
         return "error"
 
@@ -302,7 +302,7 @@ async def rebuild_runtime_after_save(
             return error_msg
         if await connection_tester(app_state) == "error":
             return OMADA_CONNECTION_ERROR
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - surface as a settings form error
         logger.error(
             "Omada config build error after settings update: %s",
             type(exc).__name__,

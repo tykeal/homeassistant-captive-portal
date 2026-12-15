@@ -60,7 +60,7 @@ async def _run_config_migration(settings: AppSettings, engine: Any) -> None:
             )
         if result.guest_url_migrated:
             logger.info("Config migration: guest_external_url migrated.")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - migration must not block startup
         logger.warning("Config migration skipped (non-fatal): %s", exc)
     finally:
         migration_session.close()
@@ -90,7 +90,7 @@ async def _load_omada_config(engine: Any) -> OmadaRuntimeConfig | None:
             return None
         finally:
             omada_session.close()
-    except Exception:
+    except Exception:  # noqa: BLE001 - start without Omada rather than fail
         return None
 
 

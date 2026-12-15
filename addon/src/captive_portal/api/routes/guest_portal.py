@@ -133,7 +133,7 @@ def get_portal_config_dep(session: Session = Depends(get_session)) -> PortalConf
             session.add(config)
             session.commit()
             session.refresh(config)
-        except Exception:
+        except Exception:  # noqa: BLE001 - re-read the row after any failed insert
             session.rollback()
             config = session.exec(stmt).first()
 

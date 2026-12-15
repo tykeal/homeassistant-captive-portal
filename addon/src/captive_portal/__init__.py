@@ -22,5 +22,5 @@ try:  # pragma: no cover
     from .app import create_app as _factory
 
     app: FastAPI | None = _factory()
-except Exception:  # pragma: no cover
+except Exception:  # noqa: BLE001  # pragma: no cover - import must not fail
     app = None

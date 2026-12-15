@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from cryptography.fernet import InvalidToken
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
@@ -133,7 +134,7 @@ def _secret_matches_existing(ciphertext: str, plaintext: str, key_path: str) -> 
         return False
     try:
         return decrypt_credential(ciphertext, key_path=key_path) == plaintext
-    except Exception:
+    except (InvalidToken, ValueError, OSError):
         return False
 
 

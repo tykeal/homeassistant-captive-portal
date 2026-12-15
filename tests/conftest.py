@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Pytest configuration and shared fixtures."""
 
+import contextlib
 from collections.abc import AsyncGenerator, Generator
 from typing import Any
 
@@ -53,10 +54,8 @@ def db_engine() -> Generator[Engine, None, None]:
     # Clean up
     engine.dispose()
     database._engine = None
-    try:
+    with contextlib.suppress(OSError):
         os.unlink(db_path)
-    except Exception:
-        pass
 
 
 @pytest.fixture

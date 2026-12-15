@@ -268,7 +268,7 @@ class OmadaLegacyAdapter:
                 "authorized": result.get("authorized", False),
                 "remaining_seconds": result.get("remainingTime", 0),
             }
-        except Exception:
+        except Exception:  # noqa: BLE001
             # Session endpoint may not exist on all versions
             return {"mac": mac, "authorized": False, "remaining_seconds": 0}
 
