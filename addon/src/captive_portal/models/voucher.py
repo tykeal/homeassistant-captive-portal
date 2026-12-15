@@ -85,7 +85,8 @@ class Voucher(SQLModel, table=True):
         if v is None:
             return None
         if not isinstance(v, list):
-            raise ValueError("allowed_vlans must be a list")
+            # Pydantic only converts ValueError into a ValidationError.
+            raise ValueError("allowed_vlans must be a list")  # noqa: TRY004
         for vid in v:
             if isinstance(vid, bool) or not isinstance(vid, int) or vid < 1 or vid > 4094:
                 raise ValueError(f"Invalid VLAN ID: {vid} (must be 1-4094)")

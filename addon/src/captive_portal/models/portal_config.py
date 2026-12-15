@@ -50,7 +50,8 @@ class PortalConfig(SQLModel, table=True):
         try:
             networks = json.loads(v)
             if not isinstance(networks, list):
-                raise ValueError("trusted_proxy_networks must be a JSON list")
+                # Pydantic only converts ValueError into a ValidationError.
+                raise ValueError("trusted_proxy_networks must be a JSON list")  # noqa: TRY004
             if not all(isinstance(n, str) for n in networks):
                 raise ValueError("All network entries must be strings")
             return v
