@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, Self, cast
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -134,7 +134,7 @@ class _LegacyContextClient:
         """Store construction arguments for assertions if needed."""
         self.kwargs = kwargs
 
-    async def __aenter__(self) -> _LegacyContextClient:
+    async def __aenter__(self) -> Self:
         """Enter the fake legacy client context."""
         return self
 
@@ -145,7 +145,7 @@ class _LegacyContextClient:
 class _LegacyErrorClient(_LegacyContextClient):
     """Legacy client stub that fails while entering the context."""
 
-    async def __aenter__(self) -> _LegacyErrorClient:
+    async def __aenter__(self) -> Self:
         """Raise a controller error on connection."""
         raise OmadaClientError("legacy failed")
 

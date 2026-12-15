@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Home Assistant REST API client."""
 
-from typing import Any
+from typing import Any, Self
 
 import httpx
 from fastapi import Request
@@ -279,7 +279,7 @@ class HAClient:
         """Close the HTTP client connection."""
         await self.client.aclose()
 
-    async def __aenter__(self) -> "HAClient":
+    async def __aenter__(self) -> Self:
         """Async context manager entry."""
         return self
 

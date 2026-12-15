@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Self
 
 import pytest
 
@@ -26,7 +27,7 @@ class ClosingClientDouble(OmadaLegacyClient):
         self.enter_count = 0
         self.post_count = 0
 
-    async def __aenter__(self) -> ClosingClientDouble:
+    async def __aenter__(self) -> Self:
         """Open a managed client session."""
         self.enter_count += 1
         await super().__aenter__()

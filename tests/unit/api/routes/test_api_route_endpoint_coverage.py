@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, Self, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -662,7 +662,7 @@ class _LegacyRuntimeClient:
         """Accept legacy client keyword arguments."""
         self.kwargs = kwargs
 
-    async def __aenter__(self) -> _LegacyRuntimeClient:
+    async def __aenter__(self) -> Self:
         """Enter the fake legacy client context."""
         return self
 
@@ -673,7 +673,7 @@ class _LegacyRuntimeClient:
 class _GenericLegacyErrorClient(_LegacyRuntimeClient):
     """Legacy client that raises a non-Omada exception."""
 
-    async def __aenter__(self) -> _GenericLegacyErrorClient:
+    async def __aenter__(self) -> Self:
         """Raise a generic connection error."""
         raise RuntimeError("unexpected")
 

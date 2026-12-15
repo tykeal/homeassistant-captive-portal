@@ -3,7 +3,7 @@
 """Legacy TP-Omada HTTP client with authentication and retry logic."""
 
 import asyncio
-from typing import Any
+from typing import Any, Self
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -121,7 +121,7 @@ class OmadaLegacyClient:
         self._client: httpx.AsyncClient | None = None
         self._csrf_token: str | None = None
 
-    async def __aenter__(self) -> "OmadaLegacyClient":
+    async def __aenter__(self) -> Self:
         """Async context manager entry."""
         self._client = httpx.AsyncClient(
             timeout=self.timeout,
@@ -130,7 +130,7 @@ class OmadaLegacyClient:
         await self._authenticate()
         return self
 
-    async def __aexit__(self, *args: Any) -> None:
+    async def __aexit__(self, *args: object) -> None:
         """Async context manager exit."""
         if self._client:
             await self._client.aclose()

@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Self
 from urllib.parse import urljoin
 
 import httpx
@@ -78,7 +78,7 @@ class OpenApiClient:
         self._client: httpx.AsyncClient | None = None
         self._client_depth = 0
 
-    async def __aenter__(self) -> OpenApiClient:
+    async def __aenter__(self) -> Self:
         """Open a reusable HTTP client for a logical controller operation."""
         if self._client is None:
             self._client = httpx.AsyncClient(
