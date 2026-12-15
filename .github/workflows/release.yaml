@@ -830,15 +830,68 @@ jobs:
             echo "already_promoted=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # Only the highest stable SemVer release may become GitHub's
+      # "Latest". A maintenance release tagged from support/** (e.g.
+      # v0.4.2 after v0.5.0 shipped) must not take the badge, or the
+      # releases page and /releases/latest would point users at an
+      # older line. Comparing versions rather than checking which
+      # branch holds the tagged commit also handles a hotfix cut from
+      # a support branch that is still the newest release.
+      - name: 'Decide whether release is latest'
+        id: 'latest'
+        if: steps.check-promoted.outputs.already_promoted == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          RELEASE_TAG: "${{ needs.tag-validate.outputs.tag }}"
+          REPOSITORY: "${{ github.repository }}"
+        run: |
+          # Decide whether release is latest
+          set -euo pipefail
+          # Stable SemVer, optionally with build metadata, which does
+          # not affect precedence and is stripped before comparing.
+          stable_re='^v?[0-9]+\.[0-9]+\.[0-9]+(\+[0-9A-Za-z.-]+)?$'
+          if ! [[ "${RELEASE_TAG}" =~ ${stable_re} ]]; then
+            echo "${RELEASE_TAG} is not a stable release; not latest"
+            echo "latest=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Published, non-prerelease releases. This release is still
+          # a draft, so add its tag explicitly.
+          published=$(gh api --paginate \
+            "repos/${REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select((.draft | not) and (.prerelease | not))
+              | .tag_name')
+          highest=$(
+            { printf '%s\n' "${published}"; echo "${RELEASE_TAG}"; } \
+              | grep -E "${stable_re}" | sed -E 's/^v//; s/\+.*$//' \
+              | sort -V | tail -n 1
+          )
+          candidate=$(sed -E 's/^v//; s/\+.*$//' <<< "${RELEASE_TAG}")
+          if [ "${candidate}" = "${highest}" ]; then
+            latest=true
+          else
+            latest=false
+          fi
+          echo "Highest stable release: ${highest}; latest=${latest}"
+          echo "latest=${latest}" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Latest release decision"
+            echo "Tag \`${RELEASE_TAG}\`, highest stable \`${highest}\`:" \
+              "latest=\`${latest}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: 'Promote draft release'
         id: 'promote-release'
         if: steps.check-promoted.outputs.already_promoted == 'false'
         # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/draft-release-promote-action@072990900b99030363d81d4131c2bf2855f07df0  # v0.1.4
+        uses: lfreleng-actions/draft-release-promote-action@b9e1fbf7c3ca0049dabc1a6d26f0be68a6bd99d8  # v0.1.8
         with:
           token: "${{ secrets.GITHUB_TOKEN }}"
           tag: "${{ needs.tag-validate.outputs.tag }}"
-          latest: true
+          # v0.1.7+ passes '--latest=false' explicitly; publishing a
+          # draft without it would make GitHub mark it Latest anyway.
+          latest: "${{ steps.latest.outputs.latest }}"
 
       - name: 'Set release URL for already promoted release'
         id: 'set-promoted-url'
@@ -852,6 +905,67 @@ jobs:
           RELEASE_URL=$(gh release view "$TAG" \
             --json url --jq '.url')
           echo "release_url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
+
+  # Release workflows for different tags run concurrently, so two
+  # promotions can each decide 'latest' before the other publishes
+  # (e.g. v0.4.2 and v0.5.0 both see v0.4.1 as highest), or one run
+  # can act on a stale view of the releases. After promoting, each run
+  # re-derives the highest published stable release and re-asserts it
+  # as Latest. This job is serialized across all tags by a shared
+  # concurrency group. GitHub keeps only the newest pending run in a
+  # group and cancels older pending ones, which is safe here: the job
+  # reads global release state, so the surviving run sees every
+  # release published before it started.
+  reconcile-latest:
+    name: 'Reconcile Latest Release'
+    needs: 'promote-release'
+    runs-on: 'ubuntu-latest'
+    concurrency:
+      group: "${{ github.workflow }}-reconcile-latest"
+      cancel-in-progress: false
+    permissions:
+      contents: write  # Mark the highest stable release as Latest
+    timeout-minutes: 2
+    steps:
+      # yamllint disable-line rule:line-length
+      - uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411  # v2.19.4
+        with:
+          egress-policy: 'audit'
+
+      - name: 'Reconcile latest release'
+        shell: bash
+        env:
+          GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          REPOSITORY: "${{ github.repository }}"
+        run: |
+          # Reconcile latest release
+          set -euo pipefail
+          stable_re='^v?[0-9]+\.[0-9]+\.[0-9]+(\+[0-9A-Za-z.-]+)?$'
+          # "<version>\t<id>\t<tag>" for published stable releases
+          highest=$(gh api --paginate \
+            "repos/${REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select((.draft | not) and (.prerelease | not))
+              | "\(.id)\t\(.tag_name)"' \
+            | while IFS=$'\t' read -r id tag; do
+                if [[ "${tag}" =~ ${stable_re} ]]; then
+                  version=$(sed -E 's/^v//; s/\+.*$//' <<< "${tag}")
+                  printf '%s\t%s\t%s\n' "${version}" "${id}" "${tag}"
+                fi
+              done | sort -t $'\t' -k1,1V | tail -n 1)
+          if [ -z "${highest}" ]; then
+            echo "No published stable release; nothing to reconcile"
+            exit 0
+          fi
+          IFS=$'\t' read -r _ id tag <<< "${highest}"
+          current=$(gh api "repos/${REPOSITORY}/releases/latest" \
+            --jq '.tag_name' 2>/dev/null || true)
+          if [ "${current}" = "${tag}" ]; then
+            echo "Latest is already ${tag}"
+          else
+            echo "Latest is '${current}'; marking ${tag} as Latest"
+            gh api -X PATCH "repos/${REPOSITORY}/releases/${id}" \
+              -f make_latest=true --silent
+          fi
 
   update-addon-store:
     name: 'Update Add-on Store'
