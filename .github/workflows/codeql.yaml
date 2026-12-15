@@ -30,43 +30,22 @@ concurrency:
 
 jobs:
   analyze:
-    name: 'Analyze (${{ matrix.language }})'
+    name: 'CodeQL'
     if: github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork
-    runs-on: 'ubuntu-latest'
-    timeout-minutes: 30
+    # Uses the security lane in lfreleng-actions/security-workflows
+    # (as rental-control does) instead of calling codeql-action
+    # directly, so CodeQL pins and egress hardening are maintained
+    # centrally. The lane runs one 'Analyze (<language>)' job per
+    # language with build-mode 'none', which suits both Python and
+    # JavaScript/TypeScript. Check runs become 'CodeQL / Analyze
+    # (<language>)' plus 'CodeQL / Validate Workflow Inputs'; no
+    # ruleset requires the old names.
+    # yamllint disable-line rule:line-length
+    uses: lfreleng-actions/security-workflows/.github/workflows/codeql.yaml@7068945721777165a83b8ddcda5e105f95c706fb  # v0.11.0
+    with:
+      languages: 'python,javascript-typescript'
     permissions:
       actions: read  # CodeQL reads workflow run metadata
-      contents: read
+      contents: read  # Check out the repository to analyze
       packages: read  # Fetch CodeQL query packs
       security-events: write  # Upload results to code scanning
-    strategy:
-      fail-fast: false
-      matrix:
-        language:
-          - python
-          - javascript-typescript
-    steps:
-      # yamllint disable-line rule:line-length
-      - uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411  # v2.19.4
-        with:
-          egress-policy: 'audit'
-
-      - name: 'Checkout repository'
-        # yamllint disable-line rule:line-length
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
-        with:
-          persist-credentials: false
-
-      - name: 'Initialize CodeQL'
-        # yamllint disable-line rule:line-length
-        uses: github/codeql-action/init@54f647b7e1bb85c95cddabcd46b0c578ec92bc1a  # v4.36.3
-        with:
-          languages: ${{ matrix.language }}
-
-      - name: 'Autobuild'
-        # yamllint disable-line rule:line-length
-        uses: github/codeql-action/autobuild@54f647b7e1bb85c95cddabcd46b0c578ec92bc1a  # v4.36.3
-
-      - name: 'Perform CodeQL Analysis'
-        # yamllint disable-line rule:line-length
-        uses: github/codeql-action/analyze@54f647b7e1bb85c95cddabcd46b0c578ec92bc1a  # v4.36.3
