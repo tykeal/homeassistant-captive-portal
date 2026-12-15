@@ -319,128 +319,21 @@ jobs:
           name: sbom-files
           path: .
 
-      - name: "Install Grype"
-        id: grype
-        # yamllint disable-line rule:line-length
-        uses: anchore/scan-action/download-grype@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2  # v7.4.0
-        with:
-          cache-db: "true"
-
       - name: "Grype audit SBOM"
         id: grype-audit
-        env:
-          GRYPE_CMD: "${{ steps.grype.outputs.cmd }}"
-          NO_BLOCK_AUDIT_FAIL: >-
-            ${{ vars.NO_BLOCK_AUDIT_FAIL == 'true' }}
-        run: |
-            # Run grype once, emitting all three output formats
-            # Render the human-readable table in this step's log
-            set +e
-            "${GRYPE_CMD}" \
-              -o "sarif=grype-results.sarif" \
-              -o "json=grype-results.json" \
-              -o "table=grype-results.txt" \
-              --fail-on medium \
-              -c .grype.yaml \
-              "sbom:sbom-cyclonedx.json"
-            grype_exit=$?
-            set -e
-
-            echo "--- Grype scan results ---"
-            if [ -f grype-results.txt ]; then
-              cat grype-results.txt
-            else
-              echo "No table output produced"
-            fi
-
-            if [ "${grype_exit}" = "0" ]; then
-              echo "No vulnerabilities at or above 'medium'"
-              exit 0
-            fi
-            if [ "${grype_exit}" != "2" ]; then
-              echo "::error::Grype exited with code ${grype_exit}"
-              exit "${grype_exit}"
-            fi
-
-            if [ "${NO_BLOCK_AUDIT_FAIL}" = "true" ]; then
-              echo "::warning::Grype found vulnerabilities at or" \
-                "above the 'medium' threshold, but" \
-                "NO_BLOCK_AUDIT_FAIL is set so the job will not" \
-                "fail."
-              exit 0
-            fi
-            echo "::error::Grype found vulnerabilities at or above" \
-              "the 'medium' severity threshold. See the table" \
-              "above for the offending packages and CVEs."
-            exit 1
-
-      - name: "Upload Grype scan results"
         # yamllint disable-line rule:line-length
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        if: always()
+        uses: lfreleng-actions/grype-scan-action@e8005f67585645ecf0af87d83a05dedab214f00f  # v0.6.3
         with:
-          name: grype-scan-results
-          path: |
-            grype-results.sarif
-            grype-results.json
-            grype-results.txt
-          retention-days: 90
-          if-no-files-found: warn
-
-      - name: "Grype summary"
-        if: always()
-        run: |
-            # Render a Markdown table of output in step summary.
-            {
-              echo "## Grype Vulnerability Scan"
-              echo ""
-              if [ ! -f grype-results.json ]; then
-                echo "No scan results available"
-                exit 0
-              fi
-              match_count=$(jq '.matches | length' grype-results.json)
-              if [ "${match_count}" = "0" ]; then
-                echo "No vulnerabilities found at or above the" \
-                  "configured severity threshold."
-                exit 0
-              fi
-              echo "Found ${match_count} matching Grype record(s)."
-              echo ""
-              echo "| Package | Installed | Fixed In | Type |" \
-                "Vulnerability | Severity | EPSS | Risk |"
-              echo "| --- | --- | --- | --- | --- | --- | --- | --- |"
-              jq -r '
-                def esc: tostring | gsub("\\|"; "\\|");
-                def round2: (. * 100 | round) / 100;
-                def epss_pct:
-                  ( .vulnerability.epss // [] ) as $e
-                  | if ($e | length) == 0 then "-"
-                    else ( $e[0].epss // 0 ) as $p
-                      | if $p == 0 then "0%"
-                        elif ($p * 100) < 0.01 then "<0.01%"
-                        else ( ($p * 100) | round2 | tostring
-                               + "%" ) end
-                    end;
-                def risk_fmt:
-                  .vulnerability.risk
-                  | if . == null then "-"
-                    elif type == "number" then
-                      (round2 | tostring)
-                    else (. | tostring) end;
-                .matches[] |
-                [ (.artifact.name // "-" | esc),
-                  (.artifact.version // "-" | esc),
-                  ( ( .vulnerability.fix.versions // [] )
-                    | if length == 0 then "-"
-                      else join(", ") end | esc ),
-                  (.artifact.type // "-" | esc),
-                  (.vulnerability.id // "-" | esc),
-                  (.vulnerability.severity // "-" | esc),
-                  epss_pct,
-                  risk_fmt
-                ] | "| " + join(" | ") + " |"
-              ' grype-results.json
-            } >> "$GITHUB_STEP_SUMMARY"
+          sbom: 'sbom-cyclonedx.json'
+          config: '.grype.yaml'
+          # Gate every finding at 'medium' or above, declared or
+          # transitive, as the previous inline Grype step did.
+          fail-on: 'medium'
+          dependency-policy: 'all'
+          permit-fail: "${{ vars.NO_BLOCK_AUDIT_FAIL == 'true' }}"
+          # The issue-label bypass needs an issues-reading token; keep
+          # the gate decided by repository content and .grype.yaml.
+          bypass-enabled: 'false'
 
   update-addon-version:
     name: 'Update Add-on Version'
