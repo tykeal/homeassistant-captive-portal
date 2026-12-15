@@ -848,7 +848,9 @@ jobs:
         run: |
           # Decide whether release is latest
           set -euo pipefail
-          stable_re='^v?[0-9]+\.[0-9]+\.[0-9]+$'
+          # Stable SemVer, optionally with build metadata, which does
+          # not affect precedence and is stripped before comparing.
+          stable_re='^v?[0-9]+\.[0-9]+\.[0-9]+(\+[0-9A-Za-z.-]+)?$'
           if ! [[ "${RELEASE_TAG}" =~ ${stable_re} ]]; then
             echo "${RELEASE_TAG} is not a stable release; not latest"
             echo "latest=false" >> "$GITHUB_OUTPUT"
@@ -862,10 +864,11 @@ jobs:
               | .tag_name')
           highest=$(
             { printf '%s\n' "${published}"; echo "${RELEASE_TAG}"; } \
-              | grep -E "${stable_re}" | sed 's/^v//' | sort -V \
-              | tail -n 1
+              | grep -E "${stable_re}" | sed -E 's/^v//; s/\+.*$//' \
+              | sort -V | tail -n 1
           )
-          if [ "${RELEASE_TAG#v}" = "${highest}" ]; then
+          candidate=$(sed -E 's/^v//; s/\+.*$//' <<< "${RELEASE_TAG}")
+          if [ "${candidate}" = "${highest}" ]; then
             latest=true
           else
             latest=false
@@ -889,6 +892,48 @@ jobs:
           # v0.1.7+ passes '--latest=false' explicitly; publishing a
           # draft without it would make GitHub mark it Latest anyway.
           latest: "${{ steps.latest.outputs.latest }}"
+
+      # Release workflows for different tags run concurrently, so two
+      # promotions can each decide 'latest' before the other publishes
+      # (e.g. v0.4.2 and v0.5.0 both see v0.4.1 as highest). Every run
+      # therefore re-derives the highest published stable release after
+      # promoting and re-asserts it as Latest. The last run to reach
+      # this step has seen every published release, so the final state
+      # is correct whatever order the runs finish in.
+      - name: 'Reconcile latest release'
+        shell: bash
+        env:
+          GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          REPOSITORY: "${{ github.repository }}"
+        run: |
+          # Reconcile latest release
+          set -euo pipefail
+          stable_re='^v?[0-9]+\.[0-9]+\.[0-9]+(\+[0-9A-Za-z.-]+)?$'
+          # "<version>\t<id>\t<tag>" for published stable releases
+          highest=$(gh api --paginate \
+            "repos/${REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select((.draft | not) and (.prerelease | not))
+              | "\(.id)\t\(.tag_name)"' \
+            | while IFS=$'\t' read -r id tag; do
+                if [[ "${tag}" =~ ${stable_re} ]]; then
+                  version=$(sed -E 's/^v//; s/\+.*$//' <<< "${tag}")
+                  printf '%s\t%s\t%s\n' "${version}" "${id}" "${tag}"
+                fi
+              done | sort -t $'\t' -k1,1V | tail -n 1)
+          if [ -z "${highest}" ]; then
+            echo "No published stable release; nothing to reconcile"
+            exit 0
+          fi
+          IFS=$'\t' read -r _ id tag <<< "${highest}"
+          current=$(gh api "repos/${REPOSITORY}/releases/latest" \
+            --jq '.tag_name' 2>/dev/null || true)
+          if [ "${current}" = "${tag}" ]; then
+            echo "Latest is already ${tag}"
+          else
+            echo "Latest is '${current}'; marking ${tag} as Latest"
+            gh api -X PATCH "repos/${REPOSITORY}/releases/${id}" \
+              -f make_latest=true --silent
+          fi
 
       - name: 'Set release URL for already promoted release'
         id: 'set-promoted-url'
