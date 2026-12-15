@@ -4,8 +4,8 @@
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 
 @dataclass
@@ -40,11 +40,11 @@ class CacheService:
         Args:
             default_ttl_seconds: Default TTL for cache entries (default: 30s)
         """
-        self._cache: Dict[str, CacheEntry] = {}
+        self._cache: dict[str, CacheEntry] = {}
         self._default_ttl = default_ttl_seconds
         self._lock = asyncio.Lock()
 
-    async def get(self, key: str) -> Optional[Any]:
+    async def get(self, key: str) -> Any | None:
         """Retrieve cached value if not expired.
 
         Args:
@@ -58,7 +58,7 @@ class CacheService:
                 return None
 
             entry = self._cache[key]
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
 
             # Check if expired
             if now >= entry.expires_utc:
@@ -71,7 +71,7 @@ class CacheService:
         self,
         key: str,
         value: Any,
-        ttl_seconds: Optional[int] = None,
+        ttl_seconds: int | None = None,
     ) -> None:
         """Store value in cache with TTL.
 
@@ -81,7 +81,7 @@ class CacheService:
             ttl_seconds: TTL override (uses default if None)
         """
         ttl = ttl_seconds if ttl_seconds is not None else self._default_ttl
-        expires_utc = datetime.now(timezone.utc) + timedelta(seconds=ttl)
+        expires_utc = datetime.now(UTC) + timedelta(seconds=ttl)
 
         async with self._lock:
             self._cache[key] = CacheEntry(value=value, expires_utc=expires_utc)
@@ -117,7 +117,7 @@ class CacheService:
         Returns:
             Number of entries removed
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         async with self._lock:
             expired_keys = [k for k, v in self._cache.items() if now >= v.expires_utc]
             for key in expired_keys:
@@ -126,7 +126,7 @@ class CacheService:
 
 
 # Global cache instance
-_cache_instance: Optional[CacheService] = None
+_cache_instance: CacheService | None = None
 
 
 def get_cache() -> CacheService:

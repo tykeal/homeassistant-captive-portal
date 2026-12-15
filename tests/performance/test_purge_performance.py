@@ -9,7 +9,7 @@ completes within 10 seconds.
 from __future__ import annotations
 
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlmodel import Session
@@ -30,7 +30,7 @@ class TestPurgePerformance:
     @pytest.mark.asyncio
     async def test_purge_10000_vouchers_under_10_seconds(self, db_session: Session) -> None:
         """Batch purge of 10,000 terminal vouchers completes within 10 seconds."""
-        old_time = datetime.now(timezone.utc) - timedelta(days=31)
+        old_time = datetime.now(UTC) - timedelta(days=31)
         batch_size = 10_000
 
         # Bulk-insert 10,000 expired vouchers
@@ -50,7 +50,7 @@ class TestPurgePerformance:
 
         # Verify all were inserted
         repo = VoucherRepository(db_session)
-        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        cutoff = datetime.now(UTC) - timedelta(days=30)
         count = repo.count_purgeable(cutoff)
         assert count == batch_size
 

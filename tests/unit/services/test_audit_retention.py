@@ -4,8 +4,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from typing import Generator
+from collections.abc import Generator
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlmodel import Session, create_engine
@@ -37,7 +37,7 @@ def test_cleanup_expired_logs_default_retention(db_session: Session) -> None:
     service = AuditCleanupService(db_session, config)
 
     # Create logs at different ages
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     old_log = AuditLog(
         actor="admin",
         action="test.action",
@@ -72,7 +72,7 @@ def test_cleanup_expired_logs_custom_retention(db_session: Session) -> None:
     config = AuditConfig(audit_retention_days=7)
     service = AuditCleanupService(db_session, config)
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     old_log = AuditLog(
         actor="admin",
         action="test.action",
@@ -100,7 +100,7 @@ def test_cleanup_no_expired_logs(db_session: Session) -> None:
     service = AuditCleanupService(db_session, config)
 
     # Create only recent logs
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for i in range(5):
         log = AuditLog(
             actor="admin",
@@ -128,7 +128,7 @@ def test_cleanup_all_expired_logs(db_session: Session) -> None:
     service = AuditCleanupService(db_session, config)
 
     # Create only old logs
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for i in range(5):
         log = AuditLog(
             actor="admin",

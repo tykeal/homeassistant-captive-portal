@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import cast
 
@@ -65,8 +65,8 @@ def test_decision_result_preserves_audit_target() -> None:
     grant = AccessGrant(
         mac="AA:BB:CC:DD:EE:FF",
         device_id="AA:BB:CC:DD:EE:FF",
-        start_utc=datetime.now(timezone.utc),
-        end_utc=datetime.now(timezone.utc),
+        start_utc=datetime.now(UTC),
+        end_utc=datetime.now(UTC),
         status=GrantStatus.PENDING,
     )
     result = AuthorizationDecisionResult(

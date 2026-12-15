@@ -8,7 +8,7 @@ controller to authorize devices, and degrades gracefully when unconfigured.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -41,8 +41,8 @@ class TestGuestAuthorizationControllerWiring:
         grant = AccessGrant(
             mac="AA:BB:CC:DD:EE:FF",
             device_id="AA:BB:CC:DD:EE:FF",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime(2026, 12, 31, tzinfo=UTC),
             status=GrantStatus.PENDING,
         )
 
@@ -65,8 +65,8 @@ class TestGuestAuthorizationControllerWiring:
         grant = AccessGrant(
             mac="AA:BB:CC:DD:EE:FF",
             device_id="AA:BB:CC:DD:EE:FF",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime(2026, 12, 31, tzinfo=UTC),
             status=GrantStatus.PENDING,
         )
 
@@ -100,8 +100,8 @@ class TestGuestAuthorizationControllerWiring:
         grant = AccessGrant(
             mac="AA:BB:CC:DD:EE:FF",
             device_id="AA:BB:CC:DD:EE:FF",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime(2026, 12, 31, tzinfo=UTC),
             status=GrantStatus.PENDING,
         )
 

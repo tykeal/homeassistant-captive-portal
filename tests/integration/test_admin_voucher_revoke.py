@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -123,7 +123,7 @@ class TestAdminVoucherRevoke:
     ) -> None:
         """Expired voucher has a disabled revoke button."""
         client, _csrf = authenticated_client
-        past = datetime.now(timezone.utc) - timedelta(hours=24)
+        past = datetime.now(UTC) - timedelta(hours=24)
         v = _create_voucher(
             db_session,
             code="INTGEXP001",

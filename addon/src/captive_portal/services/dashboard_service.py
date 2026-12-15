@@ -5,8 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from sqlmodel import Session, col, func, select
 
@@ -70,7 +69,7 @@ class DashboardService:
         """
         self._session = session
 
-    def get_stats(self, current_time: Optional[datetime] = None) -> DashboardStats:
+    def get_stats(self, current_time: datetime | None = None) -> DashboardStats:
         """Compute aggregated dashboard statistics.
 
         Counts are computed in real-time from the database. Grant status
@@ -85,7 +84,7 @@ class DashboardService:
             DashboardStats with all four counts.
         """
         if current_time is None:
-            current_time = datetime.now(timezone.utc)
+            current_time = datetime.now(UTC)
 
         # Active grants: not revoked, started, not yet ended
         active_count: int = self._session.exec(
@@ -130,7 +129,7 @@ class DashboardService:
                 continue
             expires = v.expires_utc
             if expires.tzinfo is None:
-                expires = expires.replace(tzinfo=timezone.utc)
+                expires = expires.replace(tzinfo=UTC)
             if expires > current_time:
                 available_count += 1
 

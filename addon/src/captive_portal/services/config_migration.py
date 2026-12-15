@@ -14,7 +14,7 @@ web UI.
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel
 from sqlmodel import Session, select
@@ -213,7 +213,7 @@ def _migrate_omada_settings(
         True when Omada settings were changed.
     """
     stmt: Any = select(OmadaConfig).where(OmadaConfig.id == 1)
-    omada_config: Optional[OmadaConfig] = session.exec(stmt).first()
+    omada_config: OmadaConfig | None = session.exec(stmt).first()
 
     can_write_base = omada_config is None or not (
         omada_config.omada_configured or omada_config.openapi_configured
@@ -269,7 +269,7 @@ async def migrate_yaml_to_db(
         logger.info("Omada settings already in DB — skipping migration.")
 
     portal_stmt: Any = select(PortalConfig).where(PortalConfig.id == 1)
-    portal_config: Optional[PortalConfig] = session.exec(portal_stmt).first()
+    portal_config: PortalConfig | None = session.exec(portal_stmt).first()
 
     if portal_config is None:
         portal_config = PortalConfig(id=1)

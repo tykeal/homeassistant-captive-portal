@@ -13,8 +13,8 @@ Implements secure session handling with:
 """
 
 import secrets
-from datetime import datetime, timedelta, timezone
-from typing import Any, Literal, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import Request, Response
@@ -105,8 +105,8 @@ class SessionData(BaseModel):
     created_utc: datetime
     last_activity_utc: datetime
     expires_utc: datetime
-    ip_address: Optional[str] = None
-    user_agent: Optional[str] = None
+    ip_address: str | None = None
+    user_agent: str | None = None
 
 
 class SessionStore:
@@ -120,12 +120,12 @@ class SessionStore:
         self,
         admin_id: UUID,
         config: SessionConfig,
-        ip_address: Optional[str] = None,
-        user_agent: Optional[str] = None,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
     ) -> str:
         """Create a new session and return session ID."""
         session_id = secrets.token_urlsafe(32)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         expires = now + timedelta(hours=config.max_hours)
 
         self._sessions[session_id] = SessionData(
@@ -138,7 +138,7 @@ class SessionStore:
         )
         return session_id
 
-    def get(self, session_id: str) -> Optional[SessionData]:
+    def get(self, session_id: str) -> SessionData | None:
         """Retrieve session data by ID."""
         return self._sessions.get(session_id)
 
@@ -148,7 +148,7 @@ class SessionStore:
         if not session:
             return False
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         session.last_activity_utc = now
         return True
 
@@ -158,7 +158,7 @@ class SessionStore:
 
     def cleanup_expired(self, config: SessionConfig) -> int:
         """Remove expired sessions. Returns number of sessions removed."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         expired = [
             sid for sid, session in self._sessions.items() if self._is_expired(session, config, now)
         ]
@@ -177,8 +177,8 @@ class SessionMiddleware(BaseHTTPMiddleware):
     def __init__(
         self,
         app: ASGIApp,
-        config: Optional[SessionConfig] = None,
-        store: Optional[SessionStore] = None,
+        config: SessionConfig | None = None,
+        store: SessionStore | None = None,
     ) -> None:
         """Initialize session middleware."""
         super().__init__(app)
@@ -206,15 +206,15 @@ class SessionMiddleware(BaseHTTPMiddleware):
 
     def _is_session_expired(self, session: SessionData) -> bool:
         """Check if session has expired."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return _is_session_data_expired(session, self.config, now)
 
     def create_session(
         self,
         response: Response,
         admin_id: UUID,
-        ip_address: Optional[str] = None,
-        user_agent: Optional[str] = None,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
     ) -> str:
         """Create a session and set cookie."""
         session_id = self.store.create(admin_id, self.config, ip_address, user_agent)

@@ -3,7 +3,7 @@
 """Audit logging service for tracking admin and system events."""
 
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any
 from uuid import UUID
 
 from sqlmodel import Session
@@ -18,7 +18,7 @@ class AuditService:
     def __init__(
         self,
         session: Session,
-        audit_repo: Optional[AuditLogRepository] = None,
+        audit_repo: AuditLogRepository | None = None,
     ):
         """Initialize audit service.
 
@@ -34,10 +34,10 @@ class AuditService:
         actor: str,
         action: str,
         outcome: str,
-        role_snapshot: Optional[str] = None,
-        target_type: Optional[str] = None,
-        target_id: Optional[str] = None,
-        meta: Optional[Dict[str, Any]] = None,
+        role_snapshot: str | None = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+        meta: dict[str, Any] | None = None,
     ) -> AuditLog:
         """Create audit log entry.
 
@@ -73,7 +73,7 @@ class AuditService:
         role: str,
         voucher_code: str,
         duration_minutes: int,
-        booking_ref: Optional[str] = None,
+        booking_ref: str | None = None,
     ) -> AuditLog:
         """Log voucher creation event.
 
@@ -106,7 +106,7 @@ class AuditService:
         mac: str,
         grant_id: UUID,
         outcome: str = "success",
-        error: Optional[str] = None,
+        error: str | None = None,
     ) -> AuditLog:
         """Log voucher redemption attempt.
 
@@ -171,7 +171,7 @@ class AuditService:
         actor: str,
         role: str,
         grant_id: UUID,
-        reason: Optional[str] = None,
+        reason: str | None = None,
     ) -> AuditLog:
         """Log grant revocation event.
 
@@ -199,8 +199,8 @@ class AuditService:
         actor: str,
         role: str,
         action: str,
-        target_type: Optional[str] = None,
-        target_id: Optional[str] = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
     ) -> AuditLog:
         """Log RBAC permission denied event.
 
@@ -228,9 +228,9 @@ class AuditService:
         self,
         admin_id: UUID,
         action: str,
-        target_type: Optional[str] = None,
-        target_id: Optional[str] = None,
-        metadata: Optional[Dict[str, Any]] = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> AuditLog:
         """Log general admin action.
 

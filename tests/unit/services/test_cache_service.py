@@ -3,7 +3,6 @@
 """Tests for TTL cache service."""
 
 import asyncio
-from typing import Optional
 
 import pytest
 
@@ -156,7 +155,7 @@ class TestCacheService:
             """Set value in cache."""
             await cache.set(key, value)
 
-        async def get_value(key: str) -> Optional[str]:
+        async def get_value(key: str) -> str | None:
             """Get value from cache."""
             result = await cache.get(key)
             return result if isinstance(result, str) else None

@@ -9,7 +9,7 @@ Container probe mapping:
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
@@ -55,7 +55,7 @@ async def health_check() -> HealthResponse:
     """
     return HealthResponse(
         status="ok",
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
     )
 
 
@@ -91,7 +91,7 @@ def readiness_check(
 
     return ReadinessResponse(
         status=overall,
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
         checks=checks,
     )
 
@@ -108,5 +108,5 @@ async def liveness_check() -> LivenessResponse:
     """
     return LivenessResponse(
         status="ok",
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
     )

@@ -4,8 +4,8 @@
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Any, List, cast
+from datetime import UTC, datetime
+from typing import Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -125,13 +125,13 @@ class RevokeGrantResponse(GrantListResponse):
     controller_error: str | None = None
 
 
-@router.get("/", response_model=List[GrantListResponse])
+@router.get("/", response_model=list[GrantListResponse])
 async def list_grants(
     status_filter: GrantStatus | None = None,
     limit: int = 100,
     session: Session = Depends(get_session),
     admin_id: UUID = Depends(require_admin),
-) -> List[AccessGrant]:
+) -> list[AccessGrant]:
     """List access grants (admin only).
 
     Args:
@@ -153,20 +153,14 @@ async def list_grants(
     # We'll filter after computing current status
     grants = list(cast(list[AccessGrant], session.exec(statement).all()))
 
-    current_time = datetime.now(timezone.utc)
+    current_time = datetime.now(UTC)
     for grant in grants:
         if grant.status not in (GrantStatus.REVOKED, GrantStatus.FAILED):
             # Ensure grant timestamps are timezone-aware for comparison
             start_utc = (
-                grant.start_utc
-                if grant.start_utc.tzinfo
-                else grant.start_utc.replace(tzinfo=timezone.utc)
+                grant.start_utc if grant.start_utc.tzinfo else grant.start_utc.replace(tzinfo=UTC)
             )
-            end_utc = (
-                grant.end_utc
-                if grant.end_utc.tzinfo
-                else grant.end_utc.replace(tzinfo=timezone.utc)
-            )
+            end_utc = grant.end_utc if grant.end_utc.tzinfo else grant.end_utc.replace(tzinfo=UTC)
 
             if current_time < start_utc:
                 grant.status = GrantStatus.PENDING
@@ -217,17 +211,13 @@ async def get_grant(
     if not grant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grant not found")
 
-    current_time = datetime.now(timezone.utc)
+    current_time = datetime.now(UTC)
     if grant.status not in (GrantStatus.REVOKED, GrantStatus.FAILED):
         # Ensure grant timestamps are timezone-aware for comparison
         start_utc = (
-            grant.start_utc
-            if grant.start_utc.tzinfo
-            else grant.start_utc.replace(tzinfo=timezone.utc)
+            grant.start_utc if grant.start_utc.tzinfo else grant.start_utc.replace(tzinfo=UTC)
         )
-        end_utc = (
-            grant.end_utc if grant.end_utc.tzinfo else grant.end_utc.replace(tzinfo=timezone.utc)
-        )
+        end_utc = grant.end_utc if grant.end_utc.tzinfo else grant.end_utc.replace(tzinfo=UTC)
 
         if current_time < start_utc:
             grant.status = GrantStatus.PENDING
@@ -275,7 +265,7 @@ async def extend_grant(
         grant = await grant_service.extend(
             grant_id=grant_id,
             additional_minutes=extend_request.additional_minutes,
-            current_time=datetime.now(timezone.utc),
+            current_time=datetime.now(UTC),
         )
 
         await audit_service.log_admin_action(
@@ -330,7 +320,7 @@ async def revoke_grant(
     try:
         grant = await grant_service.revoke(
             grant_id=grant_id,
-            current_time=datetime.now(timezone.utc),
+            current_time=datetime.now(UTC),
         )
 
         # Attempt controller revocation (best-effort)

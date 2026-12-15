@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Integration tests for end-to-end revoke flow (admin revoke -> controller removal)."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlmodel import Session
@@ -19,7 +19,7 @@ def _make_grant(
     status: GrantStatus = GrantStatus.ACTIVE,
 ) -> AccessGrant:
     """Create and persist a grant for testing."""
-    base = datetime.now(timezone.utc)
+    base = datetime.now(UTC)
     grant = AccessGrant(
         device_id=mac,
         mac=mac,

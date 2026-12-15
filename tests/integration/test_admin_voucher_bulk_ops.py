@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import urllib.parse
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -120,7 +120,7 @@ class TestBulkRevokeIntegration:
         """Mix of unused + expired + revoked -> partial success summary."""
         client, csrf = authenticated_client
         codes = ["BLKMIX001", "BLKMIX002", "BLKMIX003"]
-        past = datetime.now(timezone.utc) - timedelta(hours=24)
+        past = datetime.now(UTC) - timedelta(hours=24)
         _create_voucher(db_session, code="BLKMIX001")
         _create_voucher(
             db_session,

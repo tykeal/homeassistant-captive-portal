@@ -4,7 +4,7 @@
 """Test HA poller exponential backoff on errors."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -57,7 +57,7 @@ async def test_backoff_doubles_on_consecutive_errors(
 
     async def track_error(*args, **kwargs):  # type: ignore[no-untyped-def]
         """Track error call timestamps."""
-        call_times.append(datetime.now(timezone.utc))
+        call_times.append(datetime.now(UTC))
         raise Exception("Processing failed")
 
     mock_rental_service_failing.process_events.side_effect = track_error

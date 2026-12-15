@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test Rental Control event syncing from HA sensors."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -272,7 +272,7 @@ class TestProcessEvents:
         )
         mock_client.get_all_states = AsyncMock(return_value=[])
 
-        before = datetime.now(timezone.utc)
+        before = datetime.now(UTC)
         await service.process_events()
 
         assert integration_config.last_sync_utc is not None
@@ -300,9 +300,9 @@ class TestProcessEvents:
         mock_client.get_all_states = AsyncMock(return_value=[])
         mock_repo.delete_events_older_than = AsyncMock(return_value=2)
 
-        before = datetime.now(timezone.utc)
+        before = datetime.now(UTC)
         await service.process_events()
-        after = datetime.now(timezone.utc)
+        after = datetime.now(UTC)
 
         mock_repo.delete_events_older_than.assert_awaited_once()
         cutoff = mock_repo.delete_events_older_than.call_args[0][0]

@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, ClassVar, cast
 from uuid import UUID, uuid4
@@ -137,7 +137,7 @@ def _event(
     end_delta: timedelta = timedelta(hours=1),
 ) -> RentalControlEvent:
     """Persist and return a Rental Control event."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     event = RentalControlEvent(
         integration_id=integration_id,
         event_index=0,
@@ -680,7 +680,7 @@ class _GenericLegacyErrorClient(_LegacyRuntimeClient):
 
 def _grant_for_routes() -> AccessGrant:
     """Create a grant for direct route helper tests."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return AccessGrant(
         mac="AA:BB:CC:DD:EE:FF",
         device_id="AA:BB:CC:DD:EE:FF",
@@ -853,7 +853,7 @@ async def test_grant_and_omada_remaining_branches(
     result = await grants._revoke_with_controller(FailingRevokeAdapter(), _grant_for_routes())  # type: ignore[arg-type]
     assert result.controller_error is not None
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     future_grant = AccessGrant(
         mac="AA:BB:CC:DD:EE:FF",
         device_id="AA:BB:CC:DD:EE:FF",

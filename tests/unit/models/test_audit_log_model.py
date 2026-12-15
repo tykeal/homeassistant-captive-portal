@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test audit log model for administrative action tracking."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from captive_portal.models.audit_log import AuditLog
 
@@ -12,7 +12,7 @@ def test_audit_log_required_fields() -> None:
     log = AuditLog(
         actor="admin1",
         action="voucher.create",
-        timestamp_utc=datetime.now(timezone.utc),
+        timestamp_utc=datetime.now(UTC),
         outcome="success",
     )
     assert log.actor == "admin1"
@@ -24,14 +24,14 @@ def test_audit_log_required_fields() -> None:
 
 def test_audit_log_timestamp_utc() -> None:
     """Audit log timestamp must be UTC with ISO 8601 format."""
-    utc_now = datetime.now(timezone.utc)
+    utc_now = datetime.now(UTC)
     log = AuditLog(
         actor="admin1",
         action="voucher.create",
         timestamp_utc=utc_now,
         outcome="success",
     )
-    assert log.timestamp_utc.tzinfo == timezone.utc
+    assert log.timestamp_utc.tzinfo == UTC
     assert log.timestamp_utc == utc_now
 
 
@@ -89,7 +89,7 @@ def test_audit_log_meta_json() -> None:
 
 def test_audit_log_immutable() -> None:
     """Audit logs are created with immutable timestamp."""
-    utc_now = datetime.now(timezone.utc)
+    utc_now = datetime.now(UTC)
     log = AuditLog(
         actor="admin1",
         action="voucher.create",

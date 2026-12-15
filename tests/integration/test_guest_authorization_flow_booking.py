@@ -4,7 +4,7 @@
 
 """Integration tests for guest authorization flow with booking code."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -31,7 +31,7 @@ class TestGuestAuthorizationFlowBooking:
         )
         db_session.add(config)
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         event = RentalControlEvent(
             integration_id="rental1",
             event_index=0,
@@ -73,7 +73,7 @@ class TestGuestAuthorizationFlowBooking:
         )
         db_session.add(config)
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         event = RentalControlEvent(
             integration_id="rental1",
             event_index=0,

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, NoReturn
 
 from fastapi import HTTPException, Request, status
@@ -96,7 +96,7 @@ def _vlan_meta(vlan_result: Any) -> dict[str, Any]:
 
 def _aware_utc(value: datetime) -> datetime:
     """Return a timezone-aware UTC datetime using current conversion rules."""
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 def _check_booking_window(
@@ -222,7 +222,7 @@ async def _validate_booking_vlan(
 
 def _prepare_booking_window(match: _BookingMatch) -> _BookingWindow:
     """Prepare booking window times using current grace-period rules."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     start_utc = _aware_utc(match.event.start_utc)
     end_utc = _aware_utc(match.event.end_utc)
     effective_end = _check_booking_window(

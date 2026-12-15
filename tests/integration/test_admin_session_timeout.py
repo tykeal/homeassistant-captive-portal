@@ -3,7 +3,7 @@
 
 """Integration tests for admin session timeouts (idle and absolute)."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
@@ -32,7 +32,7 @@ class TestAdminSessionTimeout:
         # Mock time advancement using datetime.now with timezone support
         with patch("captive_portal.security.session_middleware.datetime") as mock_dt:
             # Set current time
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             mock_dt.now.return_value = now
             mock_dt.side_effect = lambda *args, **kw: datetime(*args, **kw) if args else now
 
@@ -56,7 +56,7 @@ class TestAdminSessionTimeout:
         client = authenticated_client
 
         with patch("captive_portal.security.session_middleware.datetime") as mock_dt:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             mock_dt.now.return_value = now
             mock_dt.side_effect = lambda *args, **kw: datetime(*args, **kw) if args else now
 
@@ -87,7 +87,7 @@ class TestAdminSessionTimeout:
         client = authenticated_client
 
         with patch("captive_portal.security.session_middleware.datetime") as mock_dt:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             mock_dt.now.return_value = now
             mock_dt.side_effect = lambda *args, **kw: datetime(*args, **kw) if args else now
 
@@ -121,7 +121,7 @@ class TestAdminSessionTimeout:
         client = authenticated_client
 
         with patch("captive_portal.security.session_middleware.datetime") as mock_dt:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
 
             # Keep session active every 10 minutes
             for minutes in range(0, 8 * 60 + 10, 10):
@@ -150,7 +150,7 @@ class TestAdminSessionTimeout:
         client = authenticated_client
 
         with patch("captive_portal.security.session_middleware.datetime") as mock_dt:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             future_time = now + timedelta(minutes=31)
             mock_dt.now.return_value = future_time
             mock_dt.side_effect = lambda *args, **kw: datetime(*args, **kw) if args else future_time
@@ -191,7 +191,7 @@ class TestAdminSessionTimeout:
 
         with patch("captive_portal.security.session_middleware.datetime") as mock_dt:
             # Advance past idle timeout
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             future_time = now + timedelta(minutes=31)
             mock_dt.now.return_value = future_time
             mock_dt.side_effect = lambda *args, **kw: datetime(*args, **kw) if args else future_time

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Access grant repository implementation."""
 
-from typing import Any, Optional, cast
+from typing import Any, cast
 from uuid import UUID
 
 from sqlmodel import col, select
@@ -18,7 +18,7 @@ class AccessGrantRepository(BaseRepository[AccessGrant]):
         """Return AccessGrant model class."""
         return AccessGrant
 
-    def get_by_id(self, grant_id: UUID) -> Optional[AccessGrant]:
+    def get_by_id(self, grant_id: UUID) -> AccessGrant | None:
         """Retrieve grant by ID.
 
         Args:
@@ -27,7 +27,7 @@ class AccessGrantRepository(BaseRepository[AccessGrant]):
         Returns:
             AccessGrant instance or None.
         """
-        return cast(Optional[AccessGrant], self.session.get(AccessGrant, grant_id))
+        return cast(AccessGrant | None, self.session.get(AccessGrant, grant_id))
 
     def find_active_by_mac(self, mac: str) -> list[AccessGrant]:
         """Find active grants for MAC address.

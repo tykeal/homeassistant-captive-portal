@@ -10,7 +10,7 @@ the dashboard page renders correctly with stats and activity feed.
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -108,7 +108,7 @@ def _create_grant(
     end_offset_hours: float = 1,
 ) -> AccessGrant:
     """Persist a grant with time offsets from now."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     grant = AccessGrant(
         device_id=device_id,
         mac=mac,

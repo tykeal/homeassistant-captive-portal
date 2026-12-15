@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Integration tests for end-to-end authorize flow (voucher -> grant)."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlmodel import Session
@@ -87,7 +87,7 @@ class TestAuthorizeEndToEnd:
     @pytest.mark.asyncio
     async def test_expired_voucher_redemption_rejected(self, db_session: Session) -> None:
         """Redeeming an expired voucher should raise an error."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         voucher = _make_voucher(
             db_session,
             code="AUTH000004",

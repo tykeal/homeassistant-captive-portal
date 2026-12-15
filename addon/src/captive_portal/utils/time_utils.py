@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Time utility functions for timestamp rounding and manipulation."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 
 def floor_to_minute(dt: datetime) -> datetime:
@@ -38,7 +38,7 @@ def utc_now() -> datetime:
     Returns:
         Current datetime in UTC timezone
     """
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def as_utc(dt: datetime) -> datetime:
@@ -54,5 +54,5 @@ def as_utc(dt: datetime) -> datetime:
         Equivalent datetime with UTC tzinfo
     """
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)

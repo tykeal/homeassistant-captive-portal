@@ -4,8 +4,8 @@
 
 import logging
 from collections.abc import Generator
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
@@ -37,7 +37,7 @@ __all__ = [
 ]
 
 # Global engine instance (initialized by application)
-_engine: Optional[Engine] = None
+_engine: Engine | None = None
 
 
 def create_db_engine(database_url: str, echo: bool = False) -> Engine:
@@ -276,7 +276,7 @@ def _migrate_voucher_status_changed_utc(engine: Engine) -> None:
         return
     columns = {c["name"] for c in insp.get_columns("voucher")}
 
-    migration_time = datetime.now(timezone.utc)
+    migration_time = datetime.now(UTC)
 
     with engine.begin() as conn:
         if "status_changed_utc" not in columns:

@@ -10,7 +10,7 @@ invalid input handling, CSRF validation, and audit logging.
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -121,7 +121,7 @@ class TestAdminVoucherPurgeFlow:
         db_session: Session,
     ) -> None:
         """POST purge-preview with valid N redirects with count."""
-        old_time = datetime.now(timezone.utc) - timedelta(days=31)
+        old_time = datetime.now(UTC) - timedelta(days=31)
         _create_voucher(db_session, code="PRGPREV001", status_changed_utc=old_time)
 
         client, csrf_token = authed_secure_client
@@ -141,7 +141,7 @@ class TestAdminVoucherPurgeFlow:
         db_session: Session,
     ) -> None:
         """Preview banner shows correct count and days in rendered page."""
-        old_time = datetime.now(timezone.utc) - timedelta(days=31)
+        old_time = datetime.now(UTC) - timedelta(days=31)
         _create_voucher(db_session, code="PRGBNR0001", status_changed_utc=old_time)
 
         client, csrf_token = authed_secure_client
@@ -163,7 +163,7 @@ class TestAdminVoucherPurgeFlow:
         db_session: Session,
     ) -> None:
         """POST purge-confirm deletes vouchers and redirects with success."""
-        old_time = datetime.now(timezone.utc) - timedelta(days=31)
+        old_time = datetime.now(UTC) - timedelta(days=31)
         _create_voucher(db_session, code="PRGCONF001", status_changed_utc=old_time)
 
         client, csrf_token = authed_secure_client
@@ -190,7 +190,7 @@ class TestAdminVoucherPurgeFlow:
         db_session: Session,
     ) -> None:
         """N=0 purges all terminal vouchers regardless of age."""
-        recent = datetime.now(timezone.utc) - timedelta(hours=1)
+        recent = datetime.now(UTC) - timedelta(hours=1)
         _create_voucher(db_session, code="PRGZRO0001", status_changed_utc=recent)
         _create_voucher(
             db_session, code="PRGZRO0002", status=VoucherStatus.REVOKED, status_changed_utc=recent
@@ -300,7 +300,7 @@ class TestAdminVoucherPurgeFlow:
         db_session: Session,
     ) -> None:
         """Manual purge creates audit entry with admin username."""
-        old_time = datetime.now(timezone.utc) - timedelta(days=31)
+        old_time = datetime.now(UTC) - timedelta(days=31)
         _create_voucher(db_session, code="AUDPRG0001", status_changed_utc=old_time)
 
         client, csrf_token = authed_secure_client

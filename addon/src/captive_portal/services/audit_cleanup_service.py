@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete
 from sqlmodel import Session
@@ -32,7 +32,7 @@ class AuditCleanupService:
         Returns:
             Number of deleted records
         """
-        cutoff = datetime.now(timezone.utc) - timedelta(days=self.config.audit_retention_days)
+        cutoff = datetime.now(UTC) - timedelta(days=self.config.audit_retention_days)
 
         stmt = delete(AuditLog).where(
             AuditLog.timestamp_utc < cutoff  # type: ignore[arg-type]

@@ -3,8 +3,8 @@
 """Legacy TP-Omada controller adapter for grant authorization and revocation."""
 
 import math
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from captive_portal.controllers.tp_omada.legacy_client import (
     OmadaLegacyClient,
@@ -126,11 +126,11 @@ class OmadaLegacyAdapter:
             OmadaRetryExhaustedError: If retries exhausted
         """
         # Calculate authorization duration in milliseconds
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         expires_at_utc = (
-            expires_at.replace(tzinfo=timezone.utc)
+            expires_at.replace(tzinfo=UTC)
             if expires_at.tzinfo is None
-            else expires_at.astimezone(timezone.utc)
+            else expires_at.astimezone(UTC)
         )
         duration_ms = max(math.ceil((expires_at_utc - now).total_seconds() * 1000), 0)
 
@@ -170,7 +170,7 @@ class OmadaLegacyAdapter:
     async def revoke(
         self,
         mac: str,
-        grant_id: Optional[str] = None,
+        grant_id: str | None = None,
         gateway_mac: str | None = None,
         ap_mac: str | None = None,
         vid: str | None = None,
@@ -222,7 +222,7 @@ class OmadaLegacyAdapter:
         return {"success": True, "mac": mac}
 
     async def update(
-        self, mac: str, expires_at: datetime, grant_id: Optional[str] = None
+        self, mac: str, expires_at: datetime, grant_id: str | None = None
     ) -> dict[str, Any]:
         """Update existing grant expiration time.
 

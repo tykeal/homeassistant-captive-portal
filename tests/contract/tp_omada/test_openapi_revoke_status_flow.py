@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -111,7 +111,7 @@ async def test_openapi_status_and_update_semantics() -> None:
     requests: list[httpx.Request] = []
     adapter = _adapter(requests)
     status = await adapter.get_status("aa:bb:cc:dd:ee:ff")
-    updated = await adapter.update("aa:bb:cc:dd:ee:ff", datetime.now(timezone.utc))
+    updated = await adapter.update("aa:bb:cc:dd:ee:ff", datetime.now(UTC))
     assert status["authorized"] is True
     assert status["remaining_seconds"] == 0
     assert updated["status"] == "active"

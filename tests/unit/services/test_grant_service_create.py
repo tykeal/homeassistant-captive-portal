@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test grant service creation logic."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
@@ -28,8 +28,8 @@ class TestGrantServiceCreate:
         svc = GrantService(session=db_session, grant_repo=repo)
         grant = await svc.create(
             mac="AA:BB:CC:DD:EE:01",
-            start_utc=datetime(2025, 1, 1, 12, 0, tzinfo=timezone.utc),
-            end_utc=datetime(2025, 1, 1, 13, 0, tzinfo=timezone.utc),
+            start_utc=datetime(2025, 1, 1, 12, 0, tzinfo=UTC),
+            end_utc=datetime(2025, 1, 1, 13, 0, tzinfo=UTC),
             voucher_code="TESTCODE01",
         )
         assert grant.voucher_code == "TESTCODE01"
@@ -41,8 +41,8 @@ class TestGrantServiceCreate:
         svc = GrantService(session=db_session, grant_repo=repo)
         grant = await svc.create(
             mac="AA:BB:CC:DD:EE:02",
-            start_utc=datetime(2025, 1, 1, 12, 0, tzinfo=timezone.utc),
-            end_utc=datetime(2025, 1, 1, 13, 0, tzinfo=timezone.utc),
+            start_utc=datetime(2025, 1, 1, 12, 0, tzinfo=UTC),
+            end_utc=datetime(2025, 1, 1, 13, 0, tzinfo=UTC),
             booking_ref="BookRef_2025_Test",
         )
         assert grant.booking_ref == "BookRef_2025_Test"
@@ -55,8 +55,8 @@ class TestGrantServiceCreate:
         with pytest.raises(ValueError, match="MAC address is required"):
             await svc.create(
                 mac="",
-                start_utc=datetime(2025, 1, 1, 12, 0, tzinfo=timezone.utc),
-                end_utc=datetime(2025, 1, 1, 13, 0, tzinfo=timezone.utc),
+                start_utc=datetime(2025, 1, 1, 12, 0, tzinfo=UTC),
+                end_utc=datetime(2025, 1, 1, 13, 0, tzinfo=UTC),
             )
 
     @pytest.mark.asyncio
@@ -64,8 +64,8 @@ class TestGrantServiceCreate:
         """Create grant floors start_utc, ceils end_utc to minute precision."""
         repo = AccessGrantRepository(db_session)
         svc = GrantService(session=db_session, grant_repo=repo)
-        start = datetime(2025, 1, 1, 12, 0, 45, 123456, tzinfo=timezone.utc)
-        end = datetime(2025, 1, 1, 13, 5, 15, 654321, tzinfo=timezone.utc)
+        start = datetime(2025, 1, 1, 12, 0, 45, 123456, tzinfo=UTC)
+        end = datetime(2025, 1, 1, 13, 5, 15, 654321, tzinfo=UTC)
 
         grant = await svc.create(mac="AA:BB:CC:DD:EE:03", start_utc=start, end_utc=end)
 
@@ -84,8 +84,8 @@ class TestGrantServiceCreate:
         svc = GrantService(session=db_session, grant_repo=repo)
         grant = await svc.create(
             mac="AA:BB:CC:DD:EE:04",
-            start_utc=datetime(2025, 1, 1, 12, 0, tzinfo=timezone.utc),
-            end_utc=datetime(2025, 1, 1, 13, 0, tzinfo=timezone.utc),
+            start_utc=datetime(2025, 1, 1, 12, 0, tzinfo=UTC),
+            end_utc=datetime(2025, 1, 1, 13, 0, tzinfo=UTC),
         )
         assert grant.status == GrantStatus.PENDING
 
@@ -96,8 +96,8 @@ class TestGrantServiceCreate:
         svc = GrantService(session=db_session, grant_repo=repo)
         grant = await svc.create(
             mac="AA:BB:CC:DD:EE:05",
-            start_utc=datetime(2025, 1, 1, 12, 0, tzinfo=timezone.utc),
-            end_utc=datetime(2025, 1, 1, 13, 0, tzinfo=timezone.utc),
+            start_utc=datetime(2025, 1, 1, 12, 0, tzinfo=UTC),
+            end_utc=datetime(2025, 1, 1, 13, 0, tzinfo=UTC),
         )
         assert isinstance(grant.id, UUID)
 
@@ -108,8 +108,8 @@ class TestGrantServiceCreate:
         svc = GrantService(session=db_session, grant_repo=repo)
         grant = await svc.create(
             mac="AA:BB:CC:DD:EE:06",
-            start_utc=datetime(2025, 1, 1, 12, 0, tzinfo=timezone.utc),
-            end_utc=datetime(2025, 1, 1, 13, 0, tzinfo=timezone.utc),
+            start_utc=datetime(2025, 1, 1, 12, 0, tzinfo=UTC),
+            end_utc=datetime(2025, 1, 1, 13, 0, tzinfo=UTC),
         )
         fetched = repo.get_by_id(grant.id)
         assert fetched is not None
@@ -122,8 +122,8 @@ class TestGrantServiceCreate:
         svc = GrantService(session=db_session, grant_repo=repo)
         grant = await svc.create(
             mac="AA:BB:CC:DD:EE:07",
-            start_utc=datetime(2025, 1, 1, 12, 0, tzinfo=timezone.utc),
-            end_utc=datetime(2025, 1, 1, 13, 0, tzinfo=timezone.utc),
+            start_utc=datetime(2025, 1, 1, 12, 0, tzinfo=UTC),
+            end_utc=datetime(2025, 1, 1, 13, 0, tzinfo=UTC),
             session_token="SESSION_TOKEN_ABC",
         )
         assert grant.session_token == "SESSION_TOKEN_ABC"

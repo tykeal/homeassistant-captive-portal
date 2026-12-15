@@ -48,14 +48,6 @@ ignore = [
     "SIM118",
     "TRY002",
     "TRY004",
-    "UP006",
-    "UP017",
-    "UP035",
-    "UP037",
-    "UP041",
-    "UP045",
-    "UP046",
-    "UP047",
 ]
 
 [tool.ruff.lint.mccabe]

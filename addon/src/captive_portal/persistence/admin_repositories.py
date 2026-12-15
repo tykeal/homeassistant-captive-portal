@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Administrative repository implementations."""
 
-from typing import Any, Optional, cast
+from typing import Any, cast
 from uuid import UUID
 
 from sqlmodel import select
@@ -20,7 +20,7 @@ class AdminUserRepository(BaseRepository[AdminUser]):
         """Return AdminUser model class."""
         return AdminUser
 
-    def get_by_id(self, user_id: UUID) -> Optional[AdminUser]:
+    def get_by_id(self, user_id: UUID) -> AdminUser | None:
         """Retrieve admin user by ID.
 
         Args:
@@ -29,9 +29,9 @@ class AdminUserRepository(BaseRepository[AdminUser]):
         Returns:
             AdminUser instance or None.
         """
-        return cast(Optional[AdminUser], self.session.get(AdminUser, user_id))
+        return cast(AdminUser | None, self.session.get(AdminUser, user_id))
 
-    def get_by_username(self, username: str) -> Optional[AdminUser]:
+    def get_by_username(self, username: str) -> AdminUser | None:
         """Retrieve admin user by username.
 
         Args:
@@ -52,7 +52,7 @@ class AuditLogRepository(BaseRepository[AuditLog]):
         """Return AuditLog model class."""
         return AuditLog
 
-    def get_by_id(self, log_id: UUID) -> Optional[AuditLog]:
+    def get_by_id(self, log_id: UUID) -> AuditLog | None:
         """Retrieve audit log by ID.
 
         Args:
@@ -61,7 +61,7 @@ class AuditLogRepository(BaseRepository[AuditLog]):
         Returns:
             AuditLog instance or None.
         """
-        return cast(Optional[AuditLog], self.session.get(AuditLog, log_id))
+        return cast(AuditLog | None, self.session.get(AuditLog, log_id))
 
 
 class HAIntegrationConfigRepository(BaseRepository[HAIntegrationConfig]):
@@ -71,7 +71,7 @@ class HAIntegrationConfigRepository(BaseRepository[HAIntegrationConfig]):
         """Return HAIntegrationConfig model class."""
         return HAIntegrationConfig
 
-    def get_by_id(self, config_id: UUID) -> Optional[HAIntegrationConfig]:
+    def get_by_id(self, config_id: UUID) -> HAIntegrationConfig | None:
         """Retrieve config by ID.
 
         Args:
@@ -80,9 +80,9 @@ class HAIntegrationConfigRepository(BaseRepository[HAIntegrationConfig]):
         Returns:
             HAIntegrationConfig instance or None.
         """
-        return cast(Optional[HAIntegrationConfig], self.session.get(HAIntegrationConfig, config_id))
+        return cast(HAIntegrationConfig | None, self.session.get(HAIntegrationConfig, config_id))
 
-    def get_by_integration_id(self, integration_id: str) -> Optional[HAIntegrationConfig]:
+    def get_by_integration_id(self, integration_id: str) -> HAIntegrationConfig | None:
         """Retrieve config by integration ID.
 
         Args:

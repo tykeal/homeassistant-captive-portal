@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -450,7 +450,7 @@ async def test_legacy_adapter_limits_update_and_status_paths() -> None:
 
     client.post_with_retry = post_with_retry
     adapter = OmadaLegacyAdapter(client=client, site_id="Default")
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    expires_at = datetime.now(UTC) + timedelta(minutes=5)
 
     result = await adapter.authorize(
         "AA:BB:CC:DD:EE:FF",
@@ -481,7 +481,7 @@ async def test_legacy_adapter_limits_update_and_status_paths() -> None:
 @pytest.mark.asyncio
 async def test_openapi_adapter_update_revoke_and_status_edges() -> None:
     """OpenAPI adapter covers update, non-404 revoke, and status parsing edges."""
-    future_end = int((datetime.now(timezone.utc) + timedelta(minutes=5)).timestamp())
+    future_end = int((datetime.now(UTC) + timedelta(minutes=5)).timestamp())
     client = MagicMock()
     client.controller_id = "ctrl"
     client.post = AsyncMock()
@@ -506,7 +506,7 @@ async def test_openapi_adapter_update_revoke_and_status_edges() -> None:
         site_cache=OpenApiSiteCache(site_name="Default", site_id="site-1"),
     )
 
-    assert await adapter.update("AA:BB:CC:DD:EE:FF", datetime.now(timezone.utc)) == {
+    assert await adapter.update("AA:BB:CC:DD:EE:FF", datetime.now(UTC)) == {
         "grant_id": "AA:BB:CC:DD:EE:FF",
         "status": "active",
         "mac": "AA:BB:CC:DD:EE:FF",

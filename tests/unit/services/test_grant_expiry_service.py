@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -50,7 +50,7 @@ class FailingAdapter:
 @pytest.mark.asyncio
 async def test_process_once_marks_due_active_grants_expired(db_engine: Engine) -> None:
     """Due active grants are marked expired by the timer worker."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with Session(db_engine) as session:
         grant = AccessGrant(
             device_id="AA:BB:CC:DD:EE:FF",
@@ -77,7 +77,7 @@ async def test_process_once_keeps_grant_active_when_revoke_fails(
     db_engine: Engine,
 ) -> None:
     """Failed controller revocation leaves a due grant retryable."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with Session(db_engine) as session:
         grant = AccessGrant(
             device_id="AA:BB:CC:DD:EE:FF",
@@ -148,7 +148,7 @@ async def test_worker_propagates_cancellation(db_engine: Engine) -> None:
 @pytest.mark.asyncio
 async def test_process_once_builds_adapter_once_for_batch(db_engine: Engine) -> None:
     """A batch of due grants reuses one adapter for the iteration."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with Session(db_engine) as session:
         for index in range(2):
             session.add(

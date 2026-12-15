@@ -3,7 +3,7 @@
 """Cleanup service for expired Rental Control events."""
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from captive_portal.persistence.repositories import RentalControlEventRepository
 from captive_portal.services.audit_service import AuditService
@@ -24,7 +24,7 @@ def build_event_retention_cutoff(
     Returns:
         UTC cutoff datetime for deleting stale events
     """
-    return datetime.now(timezone.utc) - timedelta(days=retention_days)
+    return datetime.now(UTC) - timedelta(days=retention_days)
 
 
 class CleanupService:

@@ -4,8 +4,8 @@
 
 import logging
 import re
-from datetime import datetime, timedelta, timezone
-from typing import Any, Optional, cast
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
 from sqlmodel import Session, func, select
 
@@ -60,7 +60,7 @@ class BookingCodeValidator:
 
     def validate_code(
         self, user_input: str, integration: HAIntegrationConfig
-    ) -> Optional[RentalControlEvent]:
+    ) -> RentalControlEvent | None:
         """Validate booking code against rental control events.
 
         Performs case-insensitive lookup using the configured auth attribute.
@@ -171,7 +171,7 @@ class BookingCodeValidator:
             self.session.exec(select(HAIntegrationConfig)).all()
         )
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         candidates: list[tuple[RentalControlEvent, HAIntegrationConfig]] = []
 
         for integration in integrations:
@@ -305,7 +305,7 @@ class BookingCodeValidator:
         if not events:
             return None
 
-        comparison_time = now or datetime.now(timezone.utc)
+        comparison_time = now or datetime.now(UTC)
         return min(
             events,
             key=lambda event: BookingCodeValidator._event_preference_key(
@@ -356,8 +356,8 @@ class BookingCodeValidator:
             Timezone-aware datetime in UTC
         """
         if not value.tzinfo:
-            return value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
     async def validate_and_create_grant(self, code: str, device_id: str) -> AccessGrant:
         """
@@ -389,18 +389,14 @@ class BookingCodeValidator:
         if not event or not integration:
             raise BookingNotFoundError("Booking not found")
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         grace_minutes = integration.checkout_grace_minutes
 
         # Ensure event times are timezone-aware for comparison
         start_utc = (
-            event.start_utc
-            if event.start_utc.tzinfo
-            else event.start_utc.replace(tzinfo=timezone.utc)
+            event.start_utc if event.start_utc.tzinfo else event.start_utc.replace(tzinfo=UTC)
         )
-        end_utc = (
-            event.end_utc if event.end_utc.tzinfo else event.end_utc.replace(tzinfo=timezone.utc)
-        )
+        end_utc = event.end_utc if event.end_utc.tzinfo else event.end_utc.replace(tzinfo=UTC)
 
         # Allow early check-in up to 60 minutes before start (Phase 5: guests can arrive early)
         early_checkin_window = start_utc - timedelta(minutes=60)

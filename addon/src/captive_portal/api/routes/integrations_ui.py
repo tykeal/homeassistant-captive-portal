@@ -4,7 +4,7 @@
 
 import logging
 from pathlib import Path
-from typing import Any, Optional, cast
+from typing import Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
@@ -163,8 +163,8 @@ async def edit_integration(
 
 
 def _resolve_identifier_attr(
-    identifier_attr: Optional[str],
-    auth_attribute: Optional[str],
+    identifier_attr: str | None,
+    auth_attribute: str | None,
 ) -> IdentifierAttr:
     """Resolve identifier_attr from form fields with backward compatibility.
 
@@ -201,9 +201,9 @@ async def save_integration(
     request: Request,
     integration_id: str = Form(...),
     checkout_grace_minutes: int = Form(...),
-    identifier_attr: Optional[str] = Form(None),
-    auth_attribute: Optional[str] = Form(None),
-    allowed_vlans: Optional[str] = Form(None),
+    identifier_attr: str | None = Form(None),
+    auth_attribute: str | None = Form(None),
+    allowed_vlans: str | None = Form(None),
     id: UUID | None = Form(None),
     session: Session = Depends(get_session),
     admin_id: UUID = Depends(require_admin),

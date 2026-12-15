@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, cast
 from uuid import UUID
@@ -139,14 +139,14 @@ async def get_vouchers(
         vouchers = list(cast(list[Voucher], session.exec(stmt).all()))
 
     voucher_actions: dict[str, VoucherActions] = {}
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for voucher in vouchers:
         if voucher.status in (VoucherStatus.REVOKED, VoucherStatus.EXPIRED):
             can_revoke = False
         elif voucher.is_activated_for_expiry:
             expires = voucher.expires_utc
             if expires.tzinfo is None:
-                expires = expires.replace(tzinfo=timezone.utc)
+                expires = expires.replace(tzinfo=UTC)
             can_revoke = now <= expires
         else:
             can_revoke = True

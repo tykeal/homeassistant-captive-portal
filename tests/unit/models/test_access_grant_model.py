@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test access grant model validation and lifecycle."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
 
 
 def test_access_grant_single_active_per_mac_voucher() -> None:
     """Model allows creating grants for same (mac, voucher_code) pair."""
-    base = datetime.now(timezone.utc)
+    base = datetime.now(UTC)
     grant = AccessGrant(
         mac="AA:BB:CC:DD:EE:FF",
         device_id="device1",
@@ -24,7 +24,7 @@ def test_access_grant_single_active_per_mac_voucher() -> None:
 
 def test_access_grant_single_active_per_mac_booking() -> None:
     """Model allows creating grants with booking_ref."""
-    base = datetime.now(timezone.utc)
+    base = datetime.now(UTC)
     grant = AccessGrant(
         mac="AA:BB:CC:DD:EE:FF",
         device_id="device1",
@@ -39,7 +39,7 @@ def test_access_grant_single_active_per_mac_booking() -> None:
 
 def test_access_grant_status_enum() -> None:
     """Grant status must be one of: active, revoked, expired, pending, failed."""
-    base = datetime.now(timezone.utc)
+    base = datetime.now(UTC)
     for s in GrantStatus:
         grant = AccessGrant(
             mac="AA:BB:CC:DD:EE:FF",
@@ -53,7 +53,7 @@ def test_access_grant_status_enum() -> None:
 
 def test_access_grant_timestamps_utc() -> None:
     """Grant timestamps are UTC with minute-precision rounding."""
-    base = datetime(2025, 1, 15, 12, 30, 45, 123456, tzinfo=timezone.utc)
+    base = datetime(2025, 1, 15, 12, 30, 45, 123456, tzinfo=UTC)
     grant = AccessGrant(
         mac="AA:BB:CC:DD:EE:FF",
         device_id="d1",
@@ -64,13 +64,13 @@ def test_access_grant_timestamps_utc() -> None:
     assert grant.start_utc.microsecond == 0
     assert grant.end_utc.second == 0
     assert grant.end_utc.microsecond == 0
-    assert grant.created_utc.tzinfo == timezone.utc
-    assert grant.updated_utc.tzinfo == timezone.utc
+    assert grant.created_utc.tzinfo == UTC
+    assert grant.updated_utc.tzinfo == UTC
 
 
 def test_access_grant_nullable_voucher_or_booking() -> None:
     """Grant can have voucher_code or booking_ref independently."""
-    base = datetime.now(timezone.utc)
+    base = datetime.now(UTC)
 
     g1 = AccessGrant(
         mac="AA:BB:CC:DD:EE:01",
@@ -106,7 +106,7 @@ def test_access_grant_nullable_voucher_or_booking() -> None:
 
 def test_access_grant_mac_required() -> None:
     """MAC address is required on the model."""
-    base = datetime.now(timezone.utc)
+    base = datetime.now(UTC)
     grant = AccessGrant(
         mac="AA:BB:CC:DD:EE:FF",
         device_id="d1",
@@ -118,7 +118,7 @@ def test_access_grant_mac_required() -> None:
 
 def test_access_grant_controller_grant_id_tracked() -> None:
     """Controller grant ID should be stored for external reconciliation."""
-    base = datetime.now(timezone.utc)
+    base = datetime.now(UTC)
     grant = AccessGrant(
         mac="AA:BB:CC:DD:EE:FF",
         device_id="d1",

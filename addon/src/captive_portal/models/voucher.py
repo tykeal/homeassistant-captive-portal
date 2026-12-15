@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Voucher model for captive portal access codes."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from enum import Enum
-from typing import Optional
 
 from pydantic import computed_field, field_validator
 from sqlalchemy import Column
@@ -49,21 +48,21 @@ class Voucher(SQLModel, table=True):
     """
 
     code: str = Field(primary_key=True, max_length=24, min_length=4)
-    created_utc: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_utc: datetime = Field(default_factory=lambda: datetime.now(UTC))
     duration_minutes: int = Field(gt=0)
-    up_kbps: Optional[int] = Field(default=None, gt=0)
-    down_kbps: Optional[int] = Field(default=None, gt=0)
+    up_kbps: int | None = Field(default=None, gt=0)
+    down_kbps: int | None = Field(default=None, gt=0)
     status: VoucherStatus = Field(default=VoucherStatus.UNUSED)
-    booking_ref: Optional[str] = Field(default=None, max_length=128)
+    booking_ref: str | None = Field(default=None, max_length=128)
     redeemed_count: int = Field(default=0, ge=0)
-    last_redeemed_utc: Optional[datetime] = Field(default=None)
-    activated_utc: Optional[datetime] = Field(default=None)
+    last_redeemed_utc: datetime | None = Field(default=None)
+    activated_utc: datetime | None = Field(default=None)
     allowed_vlans: list[int] | None = Field(
         default=None,
         sa_column=Column(SA_JSON, nullable=True),
     )
     max_devices: int = Field(default=1, ge=1)
-    status_changed_utc: Optional[datetime] = Field(default=None)
+    status_changed_utc: datetime | None = Field(default=None)
 
     @field_validator("code")
     @classmethod
@@ -75,7 +74,7 @@ class Voucher(SQLModel, table=True):
 
     @field_validator("booking_ref")
     @classmethod
-    def validate_booking_ref(cls, v: Optional[str]) -> Optional[str]:
+    def validate_booking_ref(cls, v: str | None) -> str | None:
         """Trim whitespace from booking reference while preserving case."""
         return v.strip() if v else None
 
@@ -107,7 +106,7 @@ class Voucher(SQLModel, table=True):
         """
         base = self.activated_utc if self.activated_utc is not None else self.created_utc
         if base.tzinfo is None:
-            base = base.replace(tzinfo=timezone.utc)
+            base = base.replace(tzinfo=UTC)
 
         expiry = base + timedelta(minutes=self.duration_minutes)
         # Floor to minute precision

@@ -3,7 +3,7 @@
 """Legacy TP-Omada HTTP client with authentication and retry logic."""
 
 import asyncio
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -122,8 +122,8 @@ class OmadaLegacyClient:
         self.verify_ssl = verify_ssl
         self.timeout = timeout
 
-        self._client: Optional[httpx.AsyncClient] = None
-        self._csrf_token: Optional[str] = None
+        self._client: httpx.AsyncClient | None = None
+        self._csrf_token: str | None = None
 
     async def __aenter__(self) -> "OmadaLegacyClient":
         """Async context manager entry."""

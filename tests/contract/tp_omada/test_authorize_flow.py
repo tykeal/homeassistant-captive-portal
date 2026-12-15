@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -43,8 +43,8 @@ async def test_omada_authorize_request_structure() -> None:
 
     client.post_with_retry = AsyncMock(side_effect=mock_post)  # type: ignore[method-assign]
 
-    fixed_now = datetime(2026, 6, 15, 12, 0, 0, tzinfo=timezone.utc)
-    expires = datetime(2026, 6, 15, 12, 15, 0, tzinfo=timezone.utc)
+    fixed_now = datetime(2026, 6, 15, 12, 0, 0, tzinfo=UTC)
+    expires = datetime(2026, 6, 15, 12, 15, 0, tzinfo=UTC)
 
     with patch(
         "captive_portal.controllers.tp_omada.legacy_adapter.datetime",
@@ -87,7 +87,7 @@ async def test_omada_authorize_response_success() -> None:
 
     result = await adapter.authorize(
         mac="AA:BB:CC:DD:EE:FF",
-        expires_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        expires_at=datetime(2026, 12, 31, tzinfo=UTC),
     )
 
     assert result["grant_id"] == "grant-xyz"
@@ -115,7 +115,7 @@ async def test_omada_authorize_response_error() -> None:
     with pytest.raises(OmadaClientError):
         await adapter.authorize(
             mac="INVALID",
-            expires_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            expires_at=datetime(2026, 12, 31, tzinfo=UTC),
         )
 
 
@@ -139,7 +139,7 @@ async def test_omada_authorize_succeeds_via_post_with_retry() -> None:
 
     result = await adapter.authorize(
         mac="AA:BB:CC:DD:EE:FF",
-        expires_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        expires_at=datetime(2026, 12, 31, tzinfo=UTC),
     )
     assert result["grant_id"] == "retry-ok"
 
@@ -161,7 +161,7 @@ async def test_omada_authorize_idempotent() -> None:
         return_value={"errorCode": 0, "result": {"clientId": "grant-1", "authorized": True}}
     )
 
-    expires = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    expires = datetime(2026, 12, 31, tzinfo=UTC)
     result1 = await adapter.authorize(mac="AA:BB:CC:DD:EE:FF", expires_at=expires)
     result2 = await adapter.authorize(mac="AA:BB:CC:DD:EE:FF", expires_at=expires)
 

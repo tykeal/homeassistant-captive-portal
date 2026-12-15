@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -50,7 +50,7 @@ async def test_openapi_authorize_posts_documented_path_without_body() -> None:
 
     result = await adapter.authorize(
         mac="aa:bb:cc:dd:ee:ff",
-        expires_at=datetime.now(timezone.utc),
+        expires_at=datetime.now(UTC),
         gateway_mac="ignored",
         ap_mac="ignored",
     )

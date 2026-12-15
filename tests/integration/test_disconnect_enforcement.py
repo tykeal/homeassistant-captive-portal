@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlmodel import Session
@@ -32,7 +32,7 @@ def grant_service(db_session: Session) -> GrantService:
 @pytest.fixture
 def active_grant(db_session: Session) -> AccessGrant:
     """Insert an active grant that is about to expire."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     grant = AccessGrant(
         device_id="test-device-01",
         mac="AA:BB:CC:DD:EE:01",
@@ -49,7 +49,7 @@ def active_grant(db_session: Session) -> AccessGrant:
 @pytest.fixture
 def expired_grant(db_session: Session) -> AccessGrant:
     """Insert a grant whose access has already expired."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     grant = AccessGrant(
         device_id="test-device-02",
         mac="AA:BB:CC:DD:EE:02",
@@ -99,7 +99,7 @@ class TestDisconnectEnforcementTiming:
     @pytest.mark.asyncio
     async def test_batch_revoke_p95_under_limit(self, db_session: Session) -> None:
         """Batch of 20 revocations: p95 latency must be < 30 s."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         grants: list[AccessGrant] = []
         for i in range(20):
             g = AccessGrant(
@@ -167,9 +167,9 @@ class TestDisconnectEnforcementIdempotency:
         self, grant_service: GrantService, active_grant: AccessGrant
     ) -> None:
         """Revoked grant's end_utc should be set to approximately now."""
-        before = datetime.now(timezone.utc)
+        before = datetime.now(UTC)
         result = await grant_service.revoke(active_grant.id)
-        after = datetime.now(timezone.utc)
+        after = datetime.now(UTC)
 
         # SQLite may strip timezone info; compare as naive UTC
         end = result.end_utc.replace(tzinfo=None) if result.end_utc.tzinfo else result.end_utc

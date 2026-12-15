@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import BaseModel, computed_field
 from sqlmodel import Session, select
@@ -35,9 +35,9 @@ class DiscoveredIntegration(BaseModel):
     entity_id: str
     friendly_name: str
     state: str
-    event_summary: Optional[str] = None
-    event_start: Optional[str] = None
-    event_end: Optional[str] = None
+    event_summary: str | None = None
+    event_start: str | None = None
+    event_end: str | None = None
     already_configured: bool = False
 
     @computed_field  # type: ignore[prop-decorator]
@@ -52,8 +52,8 @@ class DiscoveryResult(BaseModel):
 
     available: bool
     integrations: list[DiscoveredIntegration] = []
-    error_message: Optional[str] = None
-    error_category: Optional[str] = None
+    error_message: str | None = None
+    error_category: str | None = None
 
 
 logger = logging.getLogger("captive_portal")

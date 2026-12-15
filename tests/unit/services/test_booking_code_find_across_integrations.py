@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for BookingCodeValidator.find_across_integrations."""
 
-from datetime import datetime, timedelta, timezone
-from typing import Generator
+from collections.abc import Generator
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlmodel import Session, create_engine
@@ -63,8 +63,8 @@ class TestFindAcrossIntegrationsSingleIntegration:
             slot_code="ABC123",
             slot_name="Guest One",
             last_four="1234",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime.now(timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime.now(UTC),
             raw_attributes="{}",
         )
         test_db_session.add(event)
@@ -96,8 +96,8 @@ class TestFindAcrossIntegrationsSingleIntegration:
             slot_code="ABC123",
             slot_name="Guest One",
             last_four="1234",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime.now(timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime.now(UTC),
             raw_attributes="{}",
         )
         test_db_session.add(event)
@@ -138,8 +138,8 @@ class TestFindAcrossIntegrationsMultipleIntegrations:
             slot_code="FIRST111",
             slot_name="Guest First",
             last_four="1111",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime.now(timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime.now(UTC),
             raw_attributes="{}",
         )
         event_2 = RentalControlEvent(
@@ -148,8 +148,8 @@ class TestFindAcrossIntegrationsMultipleIntegrations:
             slot_code="SECOND222",
             slot_name="Guest Second",
             last_four="2222",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime.now(timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime.now(UTC),
             raw_attributes="{}",
         )
         test_db_session.add(event_1)
@@ -231,7 +231,7 @@ class TestFindAcrossIntegrationsMultipleIntegrations:
         test_db_session.add(active_integration)
         test_db_session.commit()
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         expired_event = RentalControlEvent(
             integration_id=expired_integration.integration_id,
             event_index=0,
@@ -291,7 +291,7 @@ class TestFindAcrossIntegrationsMultipleIntegrations:
         test_db_session.add(integration)
         test_db_session.commit()
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         expired_event = RentalControlEvent(
             integration_id=integration.integration_id,
             event_index=0,
@@ -352,8 +352,8 @@ class TestFindAcrossIntegrationsDifferentAttrs:
             slot_code="CODE111",
             slot_name="Name One",
             last_four="1111",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime.now(timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime.now(UTC),
             raw_attributes="{}",
         )
         event_2 = RentalControlEvent(
@@ -362,8 +362,8 @@ class TestFindAcrossIntegrationsDifferentAttrs:
             slot_code="CODE222",
             slot_name="Name Two",
             last_four="2222",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime.now(timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime.now(UTC),
             raw_attributes="{}",
         )
         test_db_session.add(event_1)
@@ -415,7 +415,7 @@ class TestFindAcrossIntegrationsVlanSelection:
         start_offset_minutes: int,
     ) -> None:
         """Persist an active booking event starting at a relative offset."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         session.add(
             RentalControlEvent(
                 integration_id=integration_id,
@@ -554,7 +554,7 @@ class TestFindAcrossIntegrationsVlanSelection:
         self._add_integration(test_db_session, "calendar.vlan_61", [61])
         # VLAN 63 booking is expired; VLAN 61 booking is active. Without
         # VLAN filtering the active booking wins on tier alone.
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         test_db_session.add(
             RentalControlEvent(
                 integration_id="calendar.vlan_63",

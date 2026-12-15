@@ -4,11 +4,7 @@
 
 from __future__ import annotations
 
-from typing import TypeVar
-
 from starlette.responses import Response
-
-ResponseT = TypeVar("ResponseT", bound=Response)
 
 
 def _strip_html_tags(message: str) -> str:
@@ -33,7 +29,7 @@ def _strip_html_tags(message: str) -> str:
     return "".join(stripped_parts)
 
 
-def add_security_headers(response: ResponseT) -> ResponseT:
+def add_security_headers[ResponseT: Response](response: ResponseT) -> ResponseT:
     """Add the current route-level guest security headers to a response.
 
     Args:

@@ -8,7 +8,7 @@ T010: nullify_voucher_references
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 from sqlmodel import Session
 
@@ -50,7 +50,7 @@ def _make_grant(
     mac: str = "AA:BB:CC:DD:EE:01",
 ) -> AccessGrant:
     """Create and persist a grant for testing."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     grant = AccessGrant(
         voucher_code=voucher_code,
         mac=mac,
@@ -70,7 +70,7 @@ class TestVoucherRepositoryPurge:
 
     def test_non_utc_cutoff_is_converted_not_truncated(self, db_session: Session) -> None:
         """A cutoff in another timezone compares by instant, not wall clock."""
-        changed = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+        changed = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
         _make_voucher(
             db_session,
             code="PRGTZ00001",
@@ -88,7 +88,7 @@ class TestVoucherRepositoryPurge:
 
     def test_count_purgeable_returns_correct_count(self, db_session: Session) -> None:
         """Count only EXPIRED/REVOKED vouchers past cutoff."""
-        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        cutoff = datetime.now(UTC) - timedelta(days=30)
         old_time = cutoff - timedelta(days=10)
 
         _make_voucher(
@@ -102,7 +102,7 @@ class TestVoucherRepositoryPurge:
             db_session,
             code="PRGTST0003",
             status=VoucherStatus.EXPIRED,
-            status_changed_utc=datetime.now(timezone.utc),
+            status_changed_utc=datetime.now(UTC),
         )
         # Non-terminal
         _make_voucher(
@@ -118,7 +118,7 @@ class TestVoucherRepositoryPurge:
 
     def test_get_purgeable_codes_returns_correct_codes(self, db_session: Session) -> None:
         """Get codes of EXPIRED/REVOKED vouchers past cutoff."""
-        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        cutoff = datetime.now(UTC) - timedelta(days=30)
         old_time = cutoff - timedelta(days=5)
 
         _make_voucher(
@@ -131,7 +131,7 @@ class TestVoucherRepositoryPurge:
             db_session,
             code="PRGCODE003",
             status=VoucherStatus.EXPIRED,
-            status_changed_utc=datetime.now(timezone.utc),
+            status_changed_utc=datetime.now(UTC),
         )
 
         repo = VoucherRepository(db_session)
@@ -140,7 +140,7 @@ class TestVoucherRepositoryPurge:
 
     def test_purge_deletes_correct_vouchers(self, db_session: Session) -> None:
         """Purge deletes only eligible vouchers and returns count."""
-        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        cutoff = datetime.now(UTC) - timedelta(days=30)
         old_time = cutoff - timedelta(days=10)
 
         _make_voucher(
@@ -153,7 +153,7 @@ class TestVoucherRepositoryPurge:
             db_session,
             code="PRGDEL0003",
             status=VoucherStatus.EXPIRED,
-            status_changed_utc=datetime.now(timezone.utc),
+            status_changed_utc=datetime.now(UTC),
         )
         _make_voucher(db_session, code="PRGDEL0004", status=VoucherStatus.UNUSED)
 
@@ -171,8 +171,8 @@ class TestVoucherRepositoryPurge:
 
     def test_purge_preserves_active_unused(self, db_session: Session) -> None:
         """ACTIVE and UNUSED vouchers are never purged regardless of age."""
-        old_time = datetime(2020, 1, 1, tzinfo=timezone.utc)
-        cutoff = datetime.now(timezone.utc)
+        old_time = datetime(2020, 1, 1, tzinfo=UTC)
+        cutoff = datetime.now(UTC)
 
         _make_voucher(db_session, code="PRGSAFE001", status=VoucherStatus.UNUSED)
         _make_voucher(
@@ -185,7 +185,7 @@ class TestVoucherRepositoryPurge:
 
     def test_count_purgeable_includes_null_status_changed(self, db_session: Session) -> None:
         """Vouchers with NULL status_changed_utc use created_utc fallback."""
-        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        cutoff = datetime.now(UTC) - timedelta(days=30)
         old_time = cutoff - timedelta(days=10)
 
         # status_changed_utc is set — normal case
@@ -208,7 +208,7 @@ class TestVoucherRepositoryPurge:
 
     def test_purge_deletes_null_status_changed_vouchers(self, db_session: Session) -> None:
         """Purge deletes terminal vouchers even when status_changed_utc is NULL."""
-        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        cutoff = datetime.now(UTC) - timedelta(days=30)
         old_time = cutoff - timedelta(days=10)
 
         v = _make_voucher(
@@ -227,13 +227,13 @@ class TestVoucherRepositoryPurge:
     def test_purge_zero_result_case(self, db_session: Session) -> None:
         """Purge with no eligible vouchers returns 0."""
         repo = VoucherRepository(db_session)
-        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        cutoff = datetime.now(UTC) - timedelta(days=30)
         deleted = repo.purge(cutoff)
         assert deleted == 0
 
     def test_purge_idempotent_rerun(self, db_session: Session) -> None:
         """Running purge twice does not cause errors."""
-        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        cutoff = datetime.now(UTC) - timedelta(days=30)
         old_time = cutoff - timedelta(days=10)
 
         _make_voucher(

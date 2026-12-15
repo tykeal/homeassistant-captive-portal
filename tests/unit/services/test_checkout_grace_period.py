@@ -4,7 +4,7 @@
 
 """Unit tests for checkout grace period logic."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from captive_portal.services.grant_service import calculate_grant_end_with_grace
 
@@ -14,7 +14,7 @@ class TestCheckoutGracePeriod:
 
     def test_grace_period_extends_end(self) -> None:
         """Grace period extends booking end time."""
-        booking_end = datetime.now(timezone.utc)
+        booking_end = datetime.now(UTC)
         grace_minutes = 15
 
         grant_end = calculate_grant_end_with_grace(booking_end, grace_minutes)
@@ -25,7 +25,7 @@ class TestCheckoutGracePeriod:
 
     def test_zero_grace_period(self) -> None:
         """Zero grace period = no extension."""
-        booking_end = datetime.now(timezone.utc)
+        booking_end = datetime.now(UTC)
         grace_minutes = 0
 
         grant_end = calculate_grant_end_with_grace(booking_end, grace_minutes)
@@ -34,7 +34,7 @@ class TestCheckoutGracePeriod:
 
     def test_max_grace_period_30_minutes(self) -> None:
         """Maximum grace period is 30 minutes."""
-        booking_end = datetime.now(timezone.utc)
+        booking_end = datetime.now(UTC)
         grace_minutes = 30
 
         grant_end = calculate_grant_end_with_grace(booking_end, grace_minutes)
@@ -45,7 +45,7 @@ class TestCheckoutGracePeriod:
 
     def test_grace_period_validation(self) -> None:
         """Grace period must be 0-30 minutes."""
-        booking_end = datetime.now(timezone.utc)
+        booking_end = datetime.now(UTC)
 
         # Valid values
         for minutes in [0, 15, 30]:

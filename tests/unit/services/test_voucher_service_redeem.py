@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test voucher redemption logic."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlmodel import Session
@@ -60,7 +60,7 @@ class TestVoucherServiceRedeem:
     @pytest.mark.asyncio
     async def test_redeem_expired_voucher_fails(self, db_session: Session) -> None:
         """Redeem expired voucher (expires_utc < now) raises exception."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         _make_voucher(
             db_session,
             code="REDEEM0002",
@@ -88,7 +88,7 @@ class TestVoucherServiceRedeem:
     async def test_redeem_increments_redeemed_count(self, db_session: Session) -> None:
         """Redeem increments voucher.redeemed_count and sets last_redeemed_utc."""
         voucher = _make_voucher(db_session, code="REDEEM0004")
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         repo = VoucherRepository(db_session)
         grant_repo = AccessGrantRepository(db_session)
         svc = VoucherService(session=db_session, voucher_repo=repo, grant_repo=grant_repo)
@@ -101,7 +101,7 @@ class TestVoucherServiceRedeem:
     async def test_redeem_creates_access_grant(self, db_session: Session) -> None:
         """Redeem creates AccessGrant with correct start/end UTC."""
         _make_voucher(db_session, code="REDEEM0005", duration_minutes=120)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         repo = VoucherRepository(db_session)
         grant_repo = AccessGrantRepository(db_session)
         svc = VoucherService(session=db_session, voucher_repo=repo, grant_repo=grant_repo)
@@ -160,7 +160,7 @@ class TestRedeemActivationExpiry:
     @pytest.mark.asyncio
     async def test_first_redeem_sets_activated_utc(self, db_session: Session) -> None:
         """First redemption sets activated_utc to current_time."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         voucher = _make_voucher(db_session, code="ACTIV00001")
         assert voucher.activated_utc is None
 
@@ -184,7 +184,7 @@ class TestRedeemActivationExpiry:
     @pytest.mark.asyncio
     async def test_expires_utc_based_on_activated_utc(self, db_session: Session) -> None:
         """After redemption, expires_utc equals activated + duration."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         voucher = _make_voucher(db_session, code="ACTIV00002", duration_minutes=120)
 
         repo = VoucherRepository(db_session)

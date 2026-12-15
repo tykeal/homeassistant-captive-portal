@@ -78,7 +78,7 @@ class OpenApiClient:
         self._client: httpx.AsyncClient | None = None
         self._client_depth = 0
 
-    async def __aenter__(self) -> "OpenApiClient":
+    async def __aenter__(self) -> OpenApiClient:
         """Open a reusable HTTP client for a logical controller operation."""
         if self._client is None:
             self._client = httpx.AsyncClient(

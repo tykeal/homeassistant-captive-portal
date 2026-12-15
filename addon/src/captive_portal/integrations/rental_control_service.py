@@ -4,8 +4,8 @@
 
 import json
 import logging
-from datetime import datetime, timezone, tzinfo
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime, tzinfo
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlmodel import select
@@ -74,13 +74,13 @@ class RentalControlService:
                 "Invalid HA timezone, falling back to UTC",
                 extra={"time_zone": ha_tz_str},
             )
-            ha_tz = timezone.utc
+            ha_tz = UTC
 
         had_failures = False
         for config in configs:
             try:
                 await self._process_integration(config, all_states, ha_tz=ha_tz)
-                config.last_sync_utc = datetime.now(timezone.utc)
+                config.last_sync_utc = datetime.now(UTC)
                 config.stale_count = 0
                 session.add(config)
                 session.commit()
@@ -99,9 +99,9 @@ class RentalControlService:
     async def _process_integration(
         self,
         config: HAIntegrationConfig,
-        all_states: List[Dict[str, Any]],
+        all_states: list[dict[str, Any]],
         *,
-        ha_tz: Optional[tzinfo] = None,
+        ha_tz: tzinfo | None = None,
     ) -> None:
         """Process sensor events for a single integration.
 
@@ -214,9 +214,9 @@ class RentalControlService:
         self,
         integration_config: HAIntegrationConfig,
         event_index: int,
-        event_data: Dict[str, Any],
+        event_data: dict[str, Any],
         *,
-        ha_tz: Optional[tzinfo] = None,
+        ha_tz: tzinfo | None = None,
     ) -> None:
         """Process a single Rental Control event.
 
@@ -246,21 +246,21 @@ class RentalControlService:
             )
             return
 
-        fallback_tz = ha_tz if ha_tz is not None else timezone.utc
+        fallback_tz = ha_tz if ha_tz is not None else UTC
 
         parsed_start = datetime.fromisoformat(start_str.replace("Z", "+00:00"))
         parsed_end = datetime.fromisoformat(end_str.replace("Z", "+00:00"))
 
         # Convert to UTC – aware datetimes shift; naive ones assume HA tz
         if parsed_start.tzinfo is not None:
-            start_utc = parsed_start.astimezone(timezone.utc)
+            start_utc = parsed_start.astimezone(UTC)
         else:
-            start_utc = parsed_start.replace(tzinfo=fallback_tz).astimezone(timezone.utc)
+            start_utc = parsed_start.replace(tzinfo=fallback_tz).astimezone(UTC)
 
         if parsed_end.tzinfo is not None:
-            end_utc = parsed_end.astimezone(timezone.utc)
+            end_utc = parsed_end.astimezone(UTC)
         else:
-            end_utc = parsed_end.replace(tzinfo=fallback_tz).astimezone(timezone.utc)
+            end_utc = parsed_end.replace(tzinfo=fallback_tz).astimezone(UTC)
         # Note: Grace period NOT applied here - applied at grant creation time
 
         slot_name = attributes.get("slot_name")
@@ -306,7 +306,7 @@ class RentalControlService:
         self,
         event: RentalControlEvent,
         integration_config: HAIntegrationConfig,
-    ) -> Optional[str]:
+    ) -> str | None:
         """Get auth identifier from event using configured attribute with fallback.
 
         Args:
@@ -323,7 +323,7 @@ class RentalControlService:
         """
         # Try configured attribute first
         attr_name = integration_config.identifier_attr.value
-        identifier: Optional[str] = getattr(event, attr_name, None)
+        identifier: str | None = getattr(event, attr_name, None)
 
         if identifier:
             return identifier

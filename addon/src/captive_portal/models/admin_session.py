@@ -3,8 +3,7 @@
 
 """Admin session model for server-side session management."""
 
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from sqlmodel import Field, SQLModel
@@ -30,8 +29,8 @@ class AdminSession(SQLModel, table=True):
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     admin_id: UUID = Field(foreign_key="adminuser.id", index=True)
-    created_utc: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    last_activity_utc: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_utc: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    last_activity_utc: datetime = Field(default_factory=lambda: datetime.now(UTC))
     expires_utc: datetime  # Calculated based on timeouts
-    ip_address: Optional[str] = Field(default=None, max_length=45)  # IPv6 max length
-    user_agent: Optional[str] = Field(default=None, max_length=256)
+    ip_address: str | None = Field(default=None, max_length=45)  # IPv6 max length
+    user_agent: str | None = Field(default=None, max_length=256)

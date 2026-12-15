@@ -4,7 +4,6 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Optional
 from uuid import UUID, uuid4
 
 from pydantic import field_validator
@@ -43,7 +42,7 @@ class HAIntegrationConfig(SQLModel, table=True):
     integration_id: str = Field(unique=True, max_length=128, index=True)
     identifier_attr: IdentifierAttr = Field(default=IdentifierAttr.SLOT_CODE)
     checkout_grace_minutes: int = Field(default=15, ge=0, le=30)
-    last_sync_utc: Optional[datetime] = Field(default=None)
+    last_sync_utc: datetime | None = Field(default=None)
     stale_count: int = Field(default=0, ge=0)
     allowed_vlans: list[int] | None = Field(
         default=None,

@@ -9,7 +9,7 @@ and degrades gracefully when unconfigured.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -36,8 +36,8 @@ class TestGrantRevocationControllerWiring:
         grant = AccessGrant(
             mac="AA:BB:CC:DD:EE:FF",
             device_id="AA:BB:CC:DD:EE:FF",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime(2026, 12, 31, tzinfo=UTC),
             status=GrantStatus.REVOKED,
             omada_gateway_mac="00:11:22:33:44:55",
             omada_ap_mac=None,
@@ -77,8 +77,8 @@ class TestGrantRevocationControllerWiring:
         grant = AccessGrant(
             mac="AA:BB:CC:DD:EE:FF",
             device_id="AA:BB:CC:DD:EE:FF",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime(2026, 12, 31, tzinfo=UTC),
             status=GrantStatus.REVOKED,
         )
 
@@ -93,8 +93,8 @@ class TestGrantRevocationControllerWiring:
         grant = AccessGrant(
             mac="AA:BB:CC:DD:EE:FF",
             device_id="AA:BB:CC:DD:EE:FF",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime(2026, 12, 31, tzinfo=UTC),
             status=GrantStatus.REVOKED,
         )
 
@@ -111,8 +111,8 @@ class TestGrantRevocationControllerWiring:
         grant = AccessGrant(
             mac="",
             device_id="device-1",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime(2026, 12, 31, tzinfo=UTC),
             status=GrantStatus.REVOKED,
         )
 
@@ -137,8 +137,8 @@ class TestGrantRevocationControllerWiring:
         grant = AccessGrant(
             mac="AA:BB:CC:DD:EE:FF",
             device_id="AA:BB:CC:DD:EE:FF",
-            start_utc=datetime.now(timezone.utc),
-            end_utc=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            start_utc=datetime.now(UTC),
+            end_utc=datetime(2026, 12, 31, tzinfo=UTC),
             status=GrantStatus.REVOKED,
         )
 

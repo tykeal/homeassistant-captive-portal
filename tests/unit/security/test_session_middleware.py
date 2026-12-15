@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -35,7 +35,7 @@ async def _noop_app(scope: Scope, receive: Receive, send: Send) -> None:
 
 def test_session_store_uses_current_max_hours() -> None:
     """Session cleanup applies updated max_hours to existing sessions."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     store = SessionStore()
     store._sessions["existing"] = SessionData(
         admin_id=uuid4(),
@@ -52,7 +52,7 @@ def test_session_store_uses_current_max_hours() -> None:
 
 def test_middleware_uses_current_max_hours() -> None:
     """Middleware expiry applies updated max_hours to existing sessions."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     middleware = SessionMiddleware(
         _noop_app,
         config=SessionConfig(idle_minutes=30, max_hours=1),
@@ -69,7 +69,7 @@ def test_middleware_uses_current_max_hours() -> None:
 
 def test_middleware_preserves_stored_absolute_expiry() -> None:
     """Middleware does not revive sessions expired before a config increase."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     middleware = SessionMiddleware(
         _noop_app,
         config=SessionConfig(idle_minutes=30, max_hours=8),
@@ -86,7 +86,7 @@ def test_middleware_preserves_stored_absolute_expiry() -> None:
 
 def test_refresh_caps_existing_session_expiry() -> None:
     """Runtime refresh removes sessions expired by a max_hours reduction."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     store = SessionStore()
     store._sessions["existing"] = SessionData(
         admin_id=uuid4(),
@@ -107,7 +107,7 @@ def test_refresh_caps_existing_session_expiry() -> None:
 
 def test_refresh_removes_sessions_idle_expired_before_increase() -> None:
     """Runtime refresh does not revive sessions idle-expired before increase."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     store = SessionStore()
     store._sessions["existing"] = SessionData(
         admin_id=uuid4(),

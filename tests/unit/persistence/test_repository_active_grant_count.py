@@ -6,7 +6,7 @@ Covers count_active_by_voucher_code() and count_active_by_voucher_codes()
 for the multi-device voucher feature.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlmodel import Session
 
@@ -37,7 +37,7 @@ def _make_grant(
     status: GrantStatus = GrantStatus.ACTIVE,
 ) -> AccessGrant:
     """Create and persist an access grant for testing."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     grant = AccessGrant(
         voucher_code=voucher_code,
         mac=mac,

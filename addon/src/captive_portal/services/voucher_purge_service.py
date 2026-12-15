@@ -7,7 +7,7 @@ purge operations, including grant reference cleanup and audit logging.
 """
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from captive_portal.persistence.repositories import (
     AccessGrantRepository,
@@ -62,7 +62,7 @@ class VoucherPurgeService:
         Returns:
             Number of vouchers purged.
         """
-        cutoff = datetime.now(timezone.utc) - timedelta(days=self.retention_days)
+        cutoff = datetime.now(UTC) - timedelta(days=self.retention_days)
         codes = self.voucher_repo.get_purgeable_codes(cutoff)
 
         if not codes:
@@ -103,9 +103,9 @@ class VoucherPurgeService:
         """
         if min_age_days == 0:
             # Use a future cutoff to capture all terminal vouchers
-            cutoff = datetime.now(timezone.utc) + timedelta(days=1)
+            cutoff = datetime.now(UTC) + timedelta(days=1)
         else:
-            cutoff = datetime.now(timezone.utc) - timedelta(days=min_age_days)
+            cutoff = datetime.now(UTC) - timedelta(days=min_age_days)
         return self.voucher_repo.count_purgeable(cutoff)
 
     async def manual_purge(self, min_age_days: int, actor: str) -> int:
@@ -119,9 +119,9 @@ class VoucherPurgeService:
             Number of vouchers purged.
         """
         if min_age_days == 0:
-            cutoff = datetime.now(timezone.utc) + timedelta(days=1)
+            cutoff = datetime.now(UTC) + timedelta(days=1)
         else:
-            cutoff = datetime.now(timezone.utc) - timedelta(days=min_age_days)
+            cutoff = datetime.now(UTC) - timedelta(days=min_age_days)
 
         codes = self.voucher_repo.get_purgeable_codes(cutoff)
 

@@ -11,7 +11,7 @@ as NULL, and idempotent re-run safety.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
@@ -31,7 +31,7 @@ def _insert_voucher(
 ) -> None:
     """Insert a voucher row using raw SQL for migration testing."""
     if created_utc is None:
-        created_utc = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        created_utc = datetime(2025, 1, 1, tzinfo=UTC)
     import sqlalchemy
 
     if isinstance(conn, sqlalchemy.engine.Connection):
@@ -79,7 +79,7 @@ class TestMigrateVoucherStatusChangedUtc:
 
     def test_expired_backfill_with_activated_utc(self, db_engine: Engine) -> None:
         """EXPIRED vouchers with activated_utc get backfilled correctly."""
-        activated = datetime(2025, 1, 15, 12, 0, tzinfo=timezone.utc)
+        activated = datetime(2025, 1, 15, 12, 0, tzinfo=UTC)
         duration = 120  # 2 hours
 
         with db_engine.begin() as conn:
@@ -102,12 +102,12 @@ class TestMigrateVoucherStatusChangedUtc:
             if isinstance(result, str):
                 result = datetime.fromisoformat(result)
             if result.tzinfo is None:
-                result = result.replace(tzinfo=timezone.utc)
+                result = result.replace(tzinfo=UTC)
             assert abs((result - expected).total_seconds()) < 60
 
     def test_expired_backfill_fallback_created_utc(self, db_engine: Engine) -> None:
         """EXPIRED vouchers without activated_utc use created_utc fallback."""
-        created = datetime(2025, 2, 1, 8, 0, tzinfo=timezone.utc)
+        created = datetime(2025, 2, 1, 8, 0, tzinfo=UTC)
         duration = 60
 
         with db_engine.begin() as conn:
@@ -129,12 +129,12 @@ class TestMigrateVoucherStatusChangedUtc:
             if isinstance(result, str):
                 result = datetime.fromisoformat(result)
             if result.tzinfo is None:
-                result = result.replace(tzinfo=timezone.utc)
+                result = result.replace(tzinfo=UTC)
             assert abs((result - expected).total_seconds()) < 60
 
     def test_revoked_backfill_migration_timestamp(self, db_engine: Engine) -> None:
         """REVOKED vouchers get backfilled with migration execution time."""
-        before_migration = datetime.now(timezone.utc)
+        before_migration = datetime.now(UTC)
 
         with db_engine.begin() as conn:
             _insert_voucher(
@@ -145,7 +145,7 @@ class TestMigrateVoucherStatusChangedUtc:
 
         _migrate_voucher_status_changed_utc(db_engine)
 
-        after_migration = datetime.now(timezone.utc)
+        after_migration = datetime.now(UTC)
 
         with db_engine.begin() as conn:
             result = _get_status_changed(conn, "REVBACKFL1")
@@ -153,7 +153,7 @@ class TestMigrateVoucherStatusChangedUtc:
             if isinstance(result, str):
                 result = datetime.fromisoformat(result)
             if result.tzinfo is None:
-                result = result.replace(tzinfo=timezone.utc)
+                result = result.replace(tzinfo=UTC)
             # Migration time should be between before and after
             assert before_migration <= result <= after_migration + timedelta(seconds=5)
 
@@ -175,7 +175,7 @@ class TestMigrateVoucherStatusChangedUtc:
                 conn,
                 code="ACTIVNULL1",
                 status="active",
-                activated_utc=datetime(2025, 3, 1, tzinfo=timezone.utc),
+                activated_utc=datetime(2025, 3, 1, tzinfo=UTC),
             )
 
         _migrate_voucher_status_changed_utc(db_engine)
@@ -186,7 +186,7 @@ class TestMigrateVoucherStatusChangedUtc:
 
     def test_idempotent_rerun(self, db_engine: Engine) -> None:
         """Running migration twice does not overwrite existing values."""
-        activated = datetime(2025, 1, 10, 12, 0, tzinfo=timezone.utc)
+        activated = datetime(2025, 1, 10, 12, 0, tzinfo=UTC)
 
         with db_engine.begin() as conn:
             _insert_voucher(

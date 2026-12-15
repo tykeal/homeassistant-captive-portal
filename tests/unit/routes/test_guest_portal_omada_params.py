@@ -9,7 +9,7 @@ parameter to override the adapter site_id.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
@@ -73,7 +73,7 @@ class TestSiteIdOverride:
 
         await adapter.authorize(
             mac="AA:BB:CC:DD:EE:FF",
-            expires_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            expires_at=datetime(2026, 12, 31, tzinfo=UTC),
         )
 
         assert captured_payloads[0]["site"] == "686982d482171c5562624ad1"
@@ -105,7 +105,7 @@ class TestAdapterEndpointPaths:
         adapter = OmadaAdapter(client=mock_client, site_id="Default")
         await adapter.authorize(
             mac="AA:BB:CC:DD:EE:FF",
-            expires_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            expires_at=datetime(2026, 12, 31, tzinfo=UTC),
         )
 
         assert captured_endpoints[0] == "/abc123/api/v2/hotspot/extPortal/auth"

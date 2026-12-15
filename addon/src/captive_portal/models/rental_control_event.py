@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Rental Control event cache model."""
 
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from sqlmodel import Field, SQLModel
 
@@ -27,14 +26,14 @@ class RentalControlEvent(SQLModel, table=True):
 
     __tablename__ = "rental_control_event"
 
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: int | None = Field(default=None, primary_key=True)
     integration_id: str = Field(max_length=128, index=True)
     event_index: int = Field(ge=0)
-    slot_name: Optional[str] = Field(default=None, max_length=255)
-    slot_code: Optional[str] = Field(default=None, max_length=255)  # regex ^\\d{4,}$
-    last_four: Optional[str] = Field(default=None, max_length=4)  # regex ^\\d{4}$
+    slot_name: str | None = Field(default=None, max_length=255)
+    slot_code: str | None = Field(default=None, max_length=255)  # regex ^\\d{4,}$
+    last_four: str | None = Field(default=None, max_length=4)  # regex ^\\d{4}$
     start_utc: datetime
     end_utc: datetime
     raw_attributes: str  # JSON blob
-    created_utc: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_utc: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_utc: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_utc: datetime = Field(default_factory=lambda: datetime.now(UTC))

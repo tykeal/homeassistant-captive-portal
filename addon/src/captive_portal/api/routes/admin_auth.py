@@ -11,7 +11,7 @@ Implements:
 - Bootstrap initial admin account (first-run only)
 """
 
-from typing import Any, Optional, cast
+from typing import Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -45,7 +45,7 @@ async def auth_status(
     This endpoint is public (no authentication required).
     """
     stmt: Any = select(AdminUser)
-    existing_admin = cast(Optional[AdminUser], db.exec(stmt).first())
+    existing_admin = cast(AdminUser | None, db.exec(stmt).first())
     return AuthStatusResponse(needs_setup=existing_admin is None)
 
 
@@ -99,7 +99,7 @@ async def login(
     """
     audit_service = AuditService(db)
     stmt: Any = select(AdminUser).where(AdminUser.username == login_data.username)
-    admin = cast(Optional[AdminUser], db.exec(stmt).first())
+    admin = cast(AdminUser | None, db.exec(stmt).first())
 
     if not admin or not verify_password(login_data.password, admin.password_hash):
         await audit_service.log(
@@ -192,7 +192,7 @@ async def bootstrap_admin(
     Subsequent calls will be rejected.
     """
     stmt: Any = select(AdminUser)
-    existing_admins = cast(Optional[AdminUser], db.exec(stmt).first())
+    existing_admins = cast(AdminUser | None, db.exec(stmt).first())
 
     if existing_admins:
         raise HTTPException(

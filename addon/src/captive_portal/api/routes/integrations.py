@@ -3,7 +3,7 @@
 """API routes for Home Assistant integration configuration (admin-only)."""
 
 import logging
-from typing import Any, Optional, cast
+from typing import Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -53,8 +53,8 @@ class IntegrationConfigCreate(BaseModel):
 class IntegrationConfigUpdate(BaseModel):
     """Request schema for updating HA integration configuration."""
 
-    identifier_attr: Optional[IdentifierAttr] = None
-    checkout_grace_minutes: Optional[int] = Field(None, ge=0, le=30)
+    identifier_attr: IdentifierAttr | None = None
+    checkout_grace_minutes: int | None = Field(None, ge=0, le=30)
     allowed_vlans: list[int] | None = None
 
     @field_validator("allowed_vlans", mode="before")
@@ -80,7 +80,7 @@ class IntegrationConfigResponse(BaseModel):
     integration_id: str
     identifier_attr: IdentifierAttr
     checkout_grace_minutes: int
-    last_sync_utc: Optional[str] = None
+    last_sync_utc: str | None = None
     stale_count: int
     allowed_vlans: list[int] = Field(default_factory=list)
 
@@ -120,7 +120,7 @@ async def create_integration(
         HAIntegrationConfig.integration_id == config.integration_id
     )
     existing: HAIntegrationConfig | None = cast(
-        Optional[HAIntegrationConfig], session.exec(statement).first()
+        HAIntegrationConfig | None, session.exec(statement).first()
     )
 
     if existing:
@@ -228,7 +228,7 @@ async def get_integration(
     Raises:
         HTTPException: If configuration not found (404)
     """
-    config = cast(Optional[HAIntegrationConfig], session.get(HAIntegrationConfig, config_id))
+    config = cast(HAIntegrationConfig | None, session.get(HAIntegrationConfig, config_id))
 
     if not config:
         raise HTTPException(

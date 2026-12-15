@@ -4,7 +4,7 @@
 
 """Integration tests for booking code outside time window."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlmodel import Session
@@ -31,7 +31,7 @@ class TestBookingCodeOutsideWindow:
         db_session.add(config)
         db_session.commit()
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         event = RentalControlEvent(
             integration_id="rental1",
             event_index=0,
@@ -59,7 +59,7 @@ class TestBookingCodeOutsideWindow:
         db_session.add(config)
         db_session.commit()
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         event = RentalControlEvent(
             integration_id="rental1",
             event_index=0,

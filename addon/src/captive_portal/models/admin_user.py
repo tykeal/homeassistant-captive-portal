@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Admin account model for portal authentication."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
-from typing import Optional
 from uuid import UUID, uuid4
 
 from sqlmodel import Field, SQLModel
@@ -39,8 +38,8 @@ class AdminUser(SQLModel, table=True):
     email: str = Field(max_length=255, index=True)
     role: AdminRole = Field(default=AdminRole.VIEWER)
     password_hash: str = Field(max_length=255)  # Argon2 PHC format
-    created_utc: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    last_login_utc: Optional[datetime] = Field(default=None)
+    created_utc: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    last_login_utc: datetime | None = Field(default=None)
     active: bool = Field(default=True)
     version: int = Field(default=1, sa_column_kwargs={"server_default": "1"})
 

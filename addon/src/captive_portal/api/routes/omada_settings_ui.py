@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Annotated, Any, Optional, cast
+from typing import Annotated, Any, cast
 from urllib.parse import quote_plus
 from uuid import UUID
 
@@ -90,7 +90,7 @@ def _get_current_admin(request: Request, db: Session = Depends(get_session)) -> 
         )
 
     stmt: Any = select(AdminUser).where(AdminUser.id == request.state.admin_id)
-    admin = cast(Optional[AdminUser], db.exec(stmt).first())
+    admin = cast(AdminUser | None, db.exec(stmt).first())
 
     if not admin:
         raise HTTPException(
@@ -111,7 +111,7 @@ def _get_or_create_omada_config(session: Session) -> OmadaConfig:
         OmadaConfig record (id=1).
     """
     stmt: Any = select(OmadaConfig).where(OmadaConfig.id == 1)
-    config: Optional[OmadaConfig] = session.exec(stmt).first()
+    config: OmadaConfig | None = session.exec(stmt).first()
     if not config:
         config = OmadaConfig(id=1)
         session.add(config)
@@ -200,7 +200,7 @@ async def update_omada_settings(
     openapi_mode: Annotated[str, Form()] = "auto",
     site_name: Annotated[str, Form()] = "Default",
     controller_id: Annotated[str, Form()] = "",
-    verify_ssl: Annotated[Optional[str], Form()] = None,
+    verify_ssl: Annotated[str | None, Form()] = None,
 ) -> RedirectResponse:
     """Save Omada controller settings and trigger reconnection.
 
@@ -248,7 +248,7 @@ async def update_omada_settings(
     controller_id = controller_id.strip()
 
     existing_stmt: Any = select(OmadaConfig).where(OmadaConfig.id == 1)
-    existing_config: Optional[OmadaConfig] = session.exec(existing_stmt).first()
+    existing_config: OmadaConfig | None = session.exec(existing_stmt).first()
     error = _validate_omada_form(
         OmadaFormData(
             controller_url=controller_url,

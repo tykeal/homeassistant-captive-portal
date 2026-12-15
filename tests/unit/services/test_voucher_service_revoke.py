@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlmodel import Session
@@ -116,7 +116,7 @@ class TestVoucherServiceRevoke:
     @pytest.mark.asyncio
     async def test_revoke_expired_voucher_raises(self, db_session: Session) -> None:
         """Verify revoking an expired voucher raises VoucherExpiredError."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         voucher = _make_voucher(
             db_session,
             code="REVEXPRD01",
@@ -137,7 +137,7 @@ class TestRevokeStatusChangedUtc:
     @pytest.mark.asyncio
     async def test_revoke_unused_sets_status_changed_utc(self, db_session: Session) -> None:
         """UNUSED→REVOKED sets status_changed_utc."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         _make_voucher(db_session, code="RVKCHG0001")
         repo = VoucherRepository(db_session)
         service = VoucherService(session=db_session, voucher_repo=repo)
@@ -155,7 +155,7 @@ class TestRevokeStatusChangedUtc:
     @pytest.mark.asyncio
     async def test_revoke_active_sets_status_changed_utc(self, db_session: Session) -> None:
         """ACTIVE→REVOKED sets status_changed_utc."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         _make_voucher(db_session, code="RVKACT0001", status=VoucherStatus.ACTIVE)
         repo = VoucherRepository(db_session)
         service = VoucherService(session=db_session, voucher_repo=repo)
@@ -171,7 +171,7 @@ class TestRevokeStatusChangedUtc:
     @pytest.mark.asyncio
     async def test_revoke_expired_active_sets_status_changed_utc(self, db_session: Session) -> None:
         """ACTIVE→EXPIRED (via revoke) sets status_changed_utc."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         _make_voucher(
             db_session,
             code="RVKEXP0002",
@@ -193,7 +193,7 @@ class TestRevokeStatusChangedUtc:
     @pytest.mark.asyncio
     async def test_revoke_already_revoked_does_not_overwrite(self, db_session: Session) -> None:
         """Already-REVOKED voucher does NOT get status_changed_utc overwritten."""
-        original_time = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        original_time = datetime(2025, 1, 1, tzinfo=UTC)
         _make_voucher(db_session, code="RVKNOW0001", status=VoucherStatus.REVOKED)
         # Manually set status_changed_utc
 

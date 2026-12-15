@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test grace period logic for voucher extension."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -95,7 +95,7 @@ async def test_15_minute_grace_extends_end_time(
     """
     service = RentalControlService(ha_client=mock_ha_client, event_repo=mock_event_repo)
 
-    checkout_time = datetime(2025, 10, 26, 10, 0, 0, tzinfo=timezone.utc)
+    checkout_time = datetime(2025, 10, 26, 10, 0, 0, tzinfo=UTC)
     event_data = {
         "attributes": {
             "start": "2025-10-26T08:00:00Z",
@@ -127,7 +127,7 @@ async def test_0_minute_grace_no_extension(integration_0min_grace, mock_ha_clien
     """
     service = RentalControlService(ha_client=mock_ha_client, event_repo=mock_event_repo)
 
-    checkout_time = datetime(2025, 10, 26, 10, 0, 0, tzinfo=timezone.utc)
+    checkout_time = datetime(2025, 10, 26, 10, 0, 0, tzinfo=UTC)
     event_data = {
         "attributes": {
             "start": "2025-10-26T08:00:00Z",
@@ -161,7 +161,7 @@ async def test_30_minute_grace_max_extension(
     """
     service = RentalControlService(ha_client=mock_ha_client, event_repo=mock_event_repo)
 
-    checkout_time = datetime(2025, 10, 26, 10, 0, 0, tzinfo=timezone.utc)
+    checkout_time = datetime(2025, 10, 26, 10, 0, 0, tzinfo=UTC)
     event_data = {
         "attributes": {
             "start": "2025-10-26T08:00:00Z",
