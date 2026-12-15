@@ -17,10 +17,6 @@ exclude = ["*.md"]
 # Use Ruff's default rule set (expanded in 0.17) and keep the mccabe
 # complexity check, which is not part of the defaults.
 extend-select = ["C901"]
-# Temporary: findings still being fixed rule-by-rule in follow-up
-# commits. Each commit removes the codes it resolves.
-ignore = [
-]
 
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI dependency/parameter markers are declarative defaults that
