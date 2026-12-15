@@ -69,7 +69,7 @@ async def test_ha_client_handles_http_errors() -> None:
     """Test client handles HTTP errors gracefully."""
     import httpx
 
-    from captive_portal.integrations.ha_client import HAClient
+    from captive_portal.integrations.ha_client import HAClient, HAClientError
 
     mock_response = MagicMock()
     mock_response.status_code = 500
@@ -83,7 +83,7 @@ async def test_ha_client_handles_http_errors() -> None:
 
         client = HAClient(base_url="http://supervisor/core/api", token="test_token")
 
-        with pytest.raises(Exception, match="HA API request failed"):
+        with pytest.raises(HAClientError, match="HA API request failed"):
             await client.get_entity_state("sensor.test")
 
 

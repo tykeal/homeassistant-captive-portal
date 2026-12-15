@@ -22,7 +22,6 @@ extend-select = ["C901"]
 ignore = [
     "BLE001",
     "S110",
-    "TRY002",
 ]
 
 [tool.ruff.lint.flake8-bugbear]

@@ -58,7 +58,7 @@ async def test_backoff_doubles_on_consecutive_errors(
     async def track_error(*args, **kwargs):  # type: ignore[no-untyped-def]
         """Track error call timestamps."""
         call_times.append(datetime.now(UTC))
-        raise Exception("Processing failed")
+        raise RuntimeError("Processing failed")
 
     mock_rental_service_failing.process_events.side_effect = track_error
 
@@ -95,7 +95,7 @@ async def test_backoff_resets_on_success():
         nonlocal call_count
         call_count += 1
         if call_count <= 2:
-            raise Exception("Temporary failure")
+            raise RuntimeError("Temporary failure")
 
     rental_service.process_events = AsyncMock(side_effect=mixed_results)
 

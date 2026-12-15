@@ -15,6 +15,10 @@ from captive_portal.integrations.ha_errors import (
 )
 
 
+class HAClientError(Exception):
+    """Raised when a Home Assistant REST API request fails."""
+
+
 class HAClient:
     """Home Assistant REST API client for entity state retrieval.
 
@@ -51,7 +55,7 @@ class HAClient:
             Entity state dict with attributes, or None if not found
 
         Raises:
-            Exception: On HTTP errors (5xx, connection failures)
+            HAClientError: On HTTP errors (5xx, connection failures)
         """
         url = f"{self.base_url}/states/{entity_id}"
 
@@ -66,7 +70,7 @@ class HAClient:
             return result
 
         except httpx.HTTPError as exc:
-            raise Exception(f"HA API request failed: {exc}") from exc
+            raise HAClientError(f"HA API request failed: {exc}") from exc
 
     async def get_all_states(self, timeout: float = 10.0) -> list[dict[str, Any]]:
         """Retrieve all entity states from Home Assistant.
