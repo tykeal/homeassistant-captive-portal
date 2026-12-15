@@ -510,12 +510,13 @@ jobs:
           config: 'lfreleng-actions//.github/harden-runner/lfreleng-actions/allow_list.txt@92d676d006ece545f46a3ce022d13c5da01e36a7'  # v0.23.3
           # wheels.home-assistant.io: Home Assistant musllinux wheel
           # index used by the add-on Dockerfile (uv sync in the image).
-          # The R2 host is Docker Hub's layer CDN, used alongside the
-          # Cloudflare/CloudFront hosts in the org list when Buildx
-          # pulls moby/buildkit.
+          # The R2 and S3 hosts are Docker Hub blob backends, used
+          # alongside the Cloudflare/CloudFront CDN hosts in the org
+          # list when Buildx pulls moby/buildkit.
           extra_endpoints: >-
             wheels.home-assistant.io:443
             docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
       - name: 'Harden runner'
         # yamllint disable-line rule:line-length
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
