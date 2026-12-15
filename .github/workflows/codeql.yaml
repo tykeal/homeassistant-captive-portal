@@ -35,10 +35,10 @@ jobs:
     runs-on: 'ubuntu-latest'
     timeout-minutes: 30
     permissions:
-      actions: read
+      actions: read  # CodeQL reads workflow run metadata
       contents: read
-      packages: read
-      security-events: write
+      packages: read  # Fetch CodeQL query packs
+      security-events: write  # Upload results to code scanning
     strategy:
       fail-fast: false
       matrix:
@@ -54,6 +54,8 @@ jobs:
       - name: 'Checkout repository'
         # yamllint disable-line rule:line-length
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
 
       - name: 'Initialize CodeQL'
         # yamllint disable-line rule:line-length

@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: read  # Metadata action reads pull request data
     timeout-minutes: 5
     steps:
       # yamllint disable-line rule:line-length
@@ -34,6 +34,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: "Gather repository metadata"
         id: repo-metadata
@@ -50,7 +51,7 @@ jobs:
     name: 'Validate Tag Push'
     runs-on: 'ubuntu-latest'
     permissions:
-      contents: write
+      contents: write  # Create the draft release for the tag
     timeout-minutes: 5
     outputs:
       tag: "${{ steps.tag-validate.outputs.tag_name }}"
@@ -64,9 +65,18 @@ jobs:
       - name: 'Checkout repository'
         # yamllint disable-line rule:line-length
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        # zizmor: ignore[artipacked]
         with:
+          # Credentials are deliberately persisted here. The
+          # tag-validate-action below runs 'git fetch origin
+          # refs/tags/<tag>' through the git credential helper to
+          # retrieve the annotated tag object, and the signature
+          # check ('require_signed') depends on that object being
+          # present. Dropping the credential would make a
+          # load-bearing fetch silently best-effort at tag time.
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: true
 
       - name: 'Verify pushed tag'
         id: 'tag-validate'
@@ -83,9 +93,11 @@ jobs:
       - name: 'Strip v prefix for image tags'
         id: 'strip-v'
         shell: bash
+        env:
+          TAG_NAME: "${{ steps.tag-validate.outputs.tag_name }}"
         run: |
           # Strip v prefix for image tags
-          TAG="${{ steps.tag-validate.outputs.tag_name }}"
+          TAG="${TAG_NAME}"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: 'Ensure draft release exists'
@@ -93,9 +105,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          TAG_NAME: "${{ steps.tag-validate.outputs.tag_name }}"
         run: |
           # Ensure draft release exists
-          TAG="${{ steps.tag-validate.outputs.tag_name }}"
+          TAG="${TAG_NAME}"
           # Check if release exists and get its draft status
           if RELEASE_INFO=$(gh release view "$TAG" \
             --json isDraft 2>/dev/null); then
@@ -123,11 +136,9 @@ jobs:
       artefact_path: "${{ steps.python-build.outputs.artefact_path }}"
     permissions:
       contents: read
-      id-token: write
-      attestations: write
+      id-token: write  # Sigstore signing and build provenance
+      attestations: write  # Publish build provenance attestations
     timeout-minutes: 12
-    env:
-      GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
     steps:
       # yamllint disable-line rule:line-length
       - uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411  # v2.19.4
@@ -139,6 +150,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
 
       - name: 'Build Python project'
         id: 'python-build'
@@ -220,6 +232,8 @@ jobs:
 
       # yamllint disable-line rule:line-length
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
 
       - name: "Audit dependencies ${{ matrix.python-version }}"
         # yamllint disable-line rule:line-length
@@ -237,7 +251,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: write
     steps:
       # yamllint disable-line rule:line-length
       - uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411  # v2.19.4
@@ -246,6 +259,8 @@ jobs:
 
       # yamllint disable-line rule:line-length
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
 
       - name: "Generate SBOM"
         id: sbom
@@ -267,12 +282,15 @@ jobs:
           retention-days: 45
 
       - name: "SBOM summary"
+        env:
+          COMPONENT_COUNT: "${{ steps.sbom.outputs.component_count }}"
+          DEPENDENCY_MANAGER: "${{ steps.sbom.outputs.dependency_manager }}"
         run: |
             # SBOM summary
             {
               echo "## SBOM Summary"
-              echo "SBOM count: ${{ steps.sbom.outputs.component_count }}"
-              echo "Tool used: ${{ steps.sbom.outputs.dependency_manager }}"
+              echo "SBOM count: ${COMPONENT_COUNT}"
+              echo "Tool used: ${DEPENDENCY_MANAGER}"
             } >> "$GITHUB_STEP_SUMMARY"
 
   grype:
@@ -283,7 +301,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: write
     steps:
       # yamllint disable-line rule:line-length
       - uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411  # v2.19.4
@@ -292,6 +309,8 @@ jobs:
 
       # yamllint disable-line rule:line-length
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
 
       - name: "Download SBOM artefact"
         # yamllint disable-line rule:line-length
@@ -441,12 +460,16 @@ jobs:
 
       # yamllint disable-line rule:line-length
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
 
       - name: 'Update config.yaml version'
         shell: bash
+        env:
+          RELEASE_VERSION: "${{ needs.tag-validate.outputs.version }}"
         run: |
           # Update config.yaml version from tag
-          VERSION="${{ needs.tag-validate.outputs.version }}"
+          VERSION="${RELEASE_VERSION}"
           echo "Setting add-on version to: $VERSION"
           sed -i "s/^version: .*/version: \"$VERSION\"/" \
             addon/config.yaml
@@ -482,6 +505,8 @@ jobs:
 
       # yamllint disable-line rule:line-length
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
 
       - name: 'Set architectures'
         id: 'arch'
@@ -506,8 +531,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
-      id-token: write
-      packages: write
+      id-token: write  # Keyless cosign signing of the image
+      packages: write  # Push the image to GHCR
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -523,6 +548,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
 
       - name: 'Download versioned config'
         # yamllint disable-line rule:line-length
@@ -534,9 +560,11 @@ jobs:
       - name: 'Determine base image'
         id: 'base-image'
         shell: bash
+        env:
+          MATRIX_ARCH: "${{ matrix.arch }}"
         run: |
           # Read build_from for this architecture
-          ARCH="${{ matrix.arch }}"
+          ARCH="${MATRIX_ARCH}"
           BUILD_FROM=$(yq -r \
             ".build_from.$ARCH" \
             addon/build.yaml)
@@ -574,8 +602,8 @@ jobs:
       - 'container-build'
     runs-on: 'ubuntu-latest'
     permissions:
-      id-token: write
-      packages: write
+      id-token: write  # Keyless cosign signing of the manifest
+      packages: write  # Push the multi-arch manifest to GHCR
     timeout-minutes: 10
     outputs:
       digest: "${{ steps.digest.outputs.digest }}"
@@ -602,11 +630,14 @@ jobs:
       - name: 'Capture manifest digest'
         id: 'digest'
         shell: bash
+        env:
+          REPO_OWNER: "${{ github.repository_owner }}"
+          RELEASE_VERSION: "${{ needs.tag-validate.outputs.version }}"
         run: |
           # Inspect published manifest for digest
           # yamllint disable-line rule:line-length
-          IMAGE="ghcr.io/${{ github.repository_owner }}/homeassistant-captive-portal"
-          TAG="${{ needs.tag-validate.outputs.version }}"
+          IMAGE="ghcr.io/${REPO_OWNER}/homeassistant-captive-portal"
+          TAG="${RELEASE_VERSION}"
           # Use docker manifest inspect (works without buildx
           # builder context). Tolerate failure so fallback runs.
           DIGEST=$( (docker manifest inspect \
@@ -614,7 +645,7 @@ jobs:
             jq -r 'if type == "array" then null else .Descriptor.digest end') || true)
           if [[ -z "${DIGEST}" || "${DIGEST}" == "null" ]]; then
             # Fallback: HEAD request to OCI registry API
-            REPO="${{ github.repository_owner }}"
+            REPO="${REPO_OWNER}"
             REPO="${REPO}/homeassistant-captive-portal"
             TOKEN=$( (curl -s \
               "https://ghcr.io/token?scope=repository:${REPO}:pull" | \
@@ -638,11 +669,15 @@ jobs:
 
       - name: 'Create container digest file'
         shell: bash
+        env:
+          DIGEST_IMAGE: "${{ steps.digest.outputs.image }}"
+          RELEASE_VERSION: "${{ needs.tag-validate.outputs.version }}"
+          DIGEST_VALUE: "${{ steps.digest.outputs.digest }}"
         run: |
           # Generate digest file for release asset
-          IMAGE="${{ steps.digest.outputs.image }}"
-          TAG="${{ needs.tag-validate.outputs.version }}"
-          DIGEST="${{ steps.digest.outputs.digest }}"
+          IMAGE="${DIGEST_IMAGE}"
+          TAG="${RELEASE_VERSION}"
+          DIGEST="${DIGEST_VALUE}"
           cat > container-digest.txt <<EOF
           Image: ${IMAGE}:${TAG}
           Digest: ${DIGEST}
@@ -668,8 +703,8 @@ jobs:
       - 'grype'
       - 'container-publish'
     permissions:
-      contents: write
-      actions: read
+      contents: write  # Upload assets to the draft release
+      actions: read  # Download artefacts from this workflow run
     timeout-minutes: 5
     env:
       GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
@@ -681,6 +716,8 @@ jobs:
 
       # yamllint disable-line rule:line-length
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
 
       - name: '⬇ Download build artefacts'
         # yamllint disable-line rule:line-length
@@ -719,7 +756,7 @@ jobs:
       - 'container-publish'
     runs-on: 'ubuntu-latest'
     permissions:
-      contents: write
+      contents: write  # Edit and publish the draft release
     timeout-minutes: 2
     outputs:
       # yamllint disable-line rule:line-length
@@ -732,17 +769,23 @@ jobs:
 
       # yamllint disable-line rule:line-length
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
 
       - name: 'Append container info to release'
         shell: bash
         env:
           GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          RELEASE_TAG: "${{ needs.tag-validate.outputs.tag }}"
+          RELEASE_VERSION: "${{ needs.tag-validate.outputs.version }}"
+          CONTAINER_IMAGE: "${{ needs.container-publish.outputs.image }}"
+          CONTAINER_DIGEST: "${{ needs.container-publish.outputs.digest }}"
         run: |
           # Append container pull instructions to release
-          TAG="${{ needs.tag-validate.outputs.tag }}"
-          VERSION="${{ needs.tag-validate.outputs.version }}"
-          IMAGE="${{ needs.container-publish.outputs.image }}"
-          DIGEST="${{ needs.container-publish.outputs.digest }}"
+          TAG="${RELEASE_TAG}"
+          VERSION="${RELEASE_VERSION}"
+          IMAGE="${CONTAINER_IMAGE}"
+          DIGEST="${CONTAINER_DIGEST}"
 
           BODY=$(gh release view "$TAG" \
             --json body --jq '.body')
@@ -775,8 +818,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          RELEASE_TAG: "${{ needs.tag-validate.outputs.tag }}"
         run: |
-          TAG="${{ needs.tag-validate.outputs.tag }}"
+          TAG="${RELEASE_TAG}"
           if gh release view "$TAG" --json isDraft \
               --jq '.isDraft' 2>/dev/null | grep -q "false"; then
             echo "Release $TAG is already promoted"
@@ -802,8 +846,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          RELEASE_TAG: "${{ needs.tag-validate.outputs.tag }}"
         run: |
-          TAG="${{ needs.tag-validate.outputs.tag }}"
+          TAG="${RELEASE_TAG}"
           RELEASE_URL=$(gh release view "$TAG" \
             --json url --jq '.url')
           echo "release_url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
@@ -828,18 +873,23 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: "${{ secrets.ADDONS_REPO_TOKEN }}"
+          RELEASE_VERSION: "${{ needs.tag-validate.outputs.version }}"
+          PROMOTED_RELEASE_URL: "${{ needs.promote-release.outputs.release_url }}"
+          SERVER_URL: "${{ github.server_url }}"
+          REPOSITORY: "${{ github.repository }}"
+          RUN_ID: "${{ github.run_id }}"
         run: |
           # Update captive-portal version in add-on store
           STORE_REPO="tykeal/homeassistant-addons"
           ADDON_PATH="captive-portal/config.yaml"
-          VERSION="${{ needs.tag-validate.outputs.version }}"
+          VERSION="${RELEASE_VERSION}"
           BRANCH="update/captive-portal-${VERSION}"
           # yamllint disable-line rule:line-length
-          RELEASE_URL="${{ needs.promote-release.outputs.release_url }}"
+          RELEASE_URL="${PROMOTED_RELEASE_URL}"
           # yamllint disable-line rule:line-length
-          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          RUN_URL="${SERVER_URL}/${REPOSITORY}/actions/runs/${RUN_ID}"
           # yamllint disable-line rule:line-length
-          WORKFLOW_URL="${{ github.server_url }}/${{ github.repository }}/blob/main/.github/workflows/release.yaml"
+          WORKFLOW_URL="${SERVER_URL}/${REPOSITORY}/blob/main/.github/workflows/release.yaml"
           BOT_NAME="github-actions[bot]"
           # yamllint disable-line rule:line-length
           BOT_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"

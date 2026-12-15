@@ -1,0 +1,111 @@
+---
+# SPDX-FileCopyrightText: 2026 Andrew Grimberg <tykeal@bardicgrove.org>
+# SPDX-License-Identifier: Apache-2.0
+
+# Static security analysis of this repository's GitHub Actions workflows.
+#
+# zizmor audits workflow definitions for template injection through
+# '${{ }}' in run: blocks, credential persistence after checkout,
+# over-broad job permissions, dangerous triggers and unpinned action
+# references. This job turns those conventions into a gate.
+#
+# '.github/zizmor.yml' sets the 'unpinned-uses' policy to 'hash-pin'
+# for every action, so a tag or branch reference fails here as well.
+# Together with the online 'impostor-commit' and 'ref-version-mismatch'
+# audits this covers what a separate pinned-versions check would.
+#
+# Accepted findings are suppressed with inline '# zizmor: ignore[rule]'
+# comments at the exact line they excuse, never by disabling a rule
+# repository-wide. See '.github/zizmor.yml' for the current list.
+name: 'Zizmor'
+
+# yamllint disable-line rule:truthy
+on:
+  # 'edited' is deliberately absent. It fires on PR title/body changes,
+  # which cannot affect workflow security, and 'cancel-in-progress'
+  # would then kill the live run for the same SHA, leaving a cancelled
+  # check behind.
+  pull_request:
+    types: [opened, reopened, synchronize]
+    branches:
+      - main
+      # Maintenance branches for released versions (e.g. support/v0.4)
+      - 'support/**'
+  workflow_dispatch:
+
+# No 'paths' filter by design, even though this job only ever reads
+# '.github/'. A skipped workflow reports no status at all, so a path
+# filter would leave this required check permanently pending on any
+# PR that touches only excluded paths.
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  # The job name becomes the status check context. Keep it stable:
+  # renaming it would orphan the entry in the branch ruleset that
+  # requires it.
+  zizmor:
+    name: 'Zizmor'
+    runs-on: 'ubuntu-latest'
+    permissions:
+      # Read the workflow files under audit, and let zizmor's online
+      # audits resolve action refs through the GitHub API.
+      contents: read
+    timeout-minutes: 10
+    steps:
+      # yamllint disable-line rule:line-length
+      - uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411  # v2.19.4
+        with:
+          egress-policy: 'audit'
+
+      - name: 'Checkout repository'
+        # yamllint disable-line rule:line-length
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          # Nothing in this job writes to git.
+          persist-credentials: false
+
+      - name: 'Run zizmor'
+        id: 'zizmor'
+        # yamllint disable-line rule:line-length
+        uses: lfreleng-actions/zizmor-scan-action@16f81af08c5f96deecb900001d4e1ebdb31767f5  # v0.7.0
+        with:
+          # Named explicitly so the gate does not move when the
+          # action's defaults change. The matching '--persona=auditor'
+          # is set on the 'zizmor' pre-commit hook; the two must agree,
+          # because zizmor has no config-file key for the persona.
+          persona: 'auditor'
+          # The analyzer version, pinned separately from the action so
+          # the version that decides whether a pull request can merge
+          # is visible in the diff. Keep it on the same release as the
+          # 'zizmor-pre-commit' rev in '.pre-commit-config.yaml'.
+          zizmor-version: 'v1.33.1'
+          extra-args: '--config .github/zizmor.yml'
+          # Findings appear as annotations on the diff; SARIF is not
+          # uploaded to code scanning, which would need
+          # security-events: write.
+          upload-sarif: 'false'
+
+      # zizmor-scan-action runs zizmor in SARIF mode, which always
+      # exits zero, so the action alone is advisory. Fail the job on
+      # any unsuppressed finding to make it a gate.
+      - name: 'Fail on findings'
+        shell: bash
+        env:
+          SARIF_FILE: "${{ steps.zizmor.outputs.sarif-file }}"
+        run: |
+          # Fail on findings
+          set -euo pipefail
+          count=$(jq '[.runs[].results[]
+            | select((.suppressions // []) | length == 0)] | length' \
+            "${SARIF_FILE}")
+          if [ "${count}" -ne 0 ]; then
+            echo "::error::zizmor reported ${count} finding(s)." \
+              "See the annotations and job summary for details."
+            exit 1
+          fi
+          echo "zizmor reported no findings"

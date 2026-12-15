@@ -11,7 +11,11 @@ on:
       - opened
       - synchronize
       - reopened
-  pull_request_target:
+  # Fork PRs get a read-only token under 'pull_request', so labels are
+  # applied from 'pull_request_target' for forks only. No job checks
+  # out or runs pull request code; the autolabeler reads the PR title,
+  # body and changed paths over the API.
+  pull_request_target:  # zizmor: ignore[dangerous-triggers]
     types:
       - opened
       - synchronize
@@ -34,7 +38,7 @@ jobs:
     # yamllint enable rule:line-length
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: write  # Apply labels to the pull request
     runs-on: 'ubuntu-latest'
     timeout-minutes: 3
     steps:
