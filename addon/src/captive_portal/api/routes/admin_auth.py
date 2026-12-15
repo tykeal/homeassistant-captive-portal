@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr
 from sqlmodel import Session, select
 
-from captive_portal.models.admin_user import AdminUser
+from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.persistence.database import get_session
 from captive_portal.security.csrf import CSRFProtection, get_csrf_protection
 from captive_portal.security.password_hashing import hash_password, verify_password
@@ -205,7 +205,7 @@ async def bootstrap_admin(
         username=bootstrap_req.username,
         password_hash=password_hash,
         email=bootstrap_req.email,
-        role="admin",
+        role=AdminRole.ADMIN,
     )
 
     db.add(admin)

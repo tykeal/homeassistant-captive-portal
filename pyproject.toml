@@ -24,7 +24,10 @@ dev = [
 line-length = 100
 
 [tool.ruff.lint]
-extend-select = ["C901"]
+# Pin the rule set explicitly. Ruff 0.17 expanded its defaults from
+# pycodestyle/Pyflakes to several hundred rules; adopting more rules
+# should be a deliberate change rather than a side effect of an upgrade.
+select = ["E4", "E7", "E9", "F", "C901"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10

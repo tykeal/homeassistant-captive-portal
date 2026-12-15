@@ -7,7 +7,7 @@
 import pytest
 from sqlmodel import Session
 
-from captive_portal.models.ha_integration_config import HAIntegrationConfig
+from captive_portal.models.ha_integration_config import HAIntegrationConfig, IdentifierAttr
 from captive_portal.services.booking_code_validator import (
     BookingCodeValidator,
     BookingNotFoundError,
@@ -22,7 +22,7 @@ class TestBookingCodeNotFound:
         """Booking code does not match any event."""
         config = HAIntegrationConfig(
             integration_id="rental1",
-            auth_attribute="slot_code",
+            identifier_attr=IdentifierAttr.SLOT_CODE,
             checkout_grace_minutes=15,
         )
         db_session.add(config)
@@ -36,7 +36,7 @@ class TestBookingCodeNotFound:
         """No events cached for integration."""
         config = HAIntegrationConfig(
             integration_id="rental1",
-            auth_attribute="slot_code",
+            identifier_attr=IdentifierAttr.SLOT_CODE,
             checkout_grace_minutes=15,
         )
         db_session.add(config)

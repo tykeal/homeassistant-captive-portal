@@ -10,6 +10,7 @@ from sqlmodel import select
 
 from captive_portal.models.rental_control_event import RentalControlEvent
 from captive_portal.persistence.repository_base import BaseRepository
+from captive_portal.utils.time_utils import as_utc
 
 
 class RentalControlEventRepository(BaseRepository[RentalControlEvent]):
@@ -71,13 +72,8 @@ class RentalControlEventRepository(BaseRepository[RentalControlEvent]):
         Returns:
             Number of deleted events.
         """
-        cutoff_naive = (
-            cutoff_date.astimezone(timezone.utc).replace(tzinfo=None)
-            if cutoff_date.tzinfo
-            else cutoff_date
-        )
         statement = sa_delete(RentalControlEvent).where(
-            RentalControlEvent.end_utc < cutoff_naive  # type: ignore[arg-type]
+            RentalControlEvent.end_utc < as_utc(cutoff_date)  # type: ignore[arg-type]
         )
         result: Any = self.session.execute(statement.execution_options(synchronize_session=False))
         self.session.flush()
