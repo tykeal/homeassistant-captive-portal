@@ -48,6 +48,34 @@ def bootstrapped_admin(client: Any, db_session: Session) -> dict[str, Any]:
 class TestAddAdditionalAdmin:
     """Test adding additional admin accounts after initial bootstrap."""
 
+    @pytest.mark.parametrize("role", ["superuser", "", "ADMIN"])
+    def test_rejects_unknown_role(
+        self,
+        client: Any,
+        db_session: Session,
+        bootstrapped_admin: dict[str, Any],
+        role: str,
+    ) -> None:
+        """Roles outside AdminRole are rejected instead of being stored."""
+        client.cookies.set("session_id", bootstrapped_admin["session_id"])
+        client.cookies.set("csrftoken", bootstrapped_admin["csrf_token"])
+
+        response = client.post(
+            "/api/admin/accounts",
+            json={
+                "username": "rogue",
+                "password": "AnotherSecure123!",
+                "email": "rogue@example.com",
+                "role": role,
+            },
+            headers={"X-CSRF-Token": bootstrapped_admin["csrf_token"]},
+        )
+
+        assert response.status_code == 422
+        assert (
+            db_session.exec(select(AdminUser).where(AdminUser.username == "rogue")).first() is None
+        )
+
     def test_admin_can_add_additional_admin(
         self, client: Any, bootstrapped_admin: dict[str, Any]
     ) -> None:

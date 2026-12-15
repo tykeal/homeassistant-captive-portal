@@ -181,7 +181,7 @@ async def test_admin_login_latency_p95(async_client: "AsyncClient") -> None:
     Performance target: p95 <= 300ms
     """
     # GIVEN: Test client and admin credentials
-    from captive_portal.models.admin_user import AdminUser
+    from captive_portal.models.admin_user import AdminRole, AdminUser
     from captive_portal.security.password_hashing import hash_password
 
     # Create test admin
@@ -191,7 +191,7 @@ async def test_admin_login_latency_p95(async_client: "AsyncClient") -> None:
             username="benchmark_admin",
             password_hash=hash_password("benchmark_password"),
             email="benchmark_admin@test.local",
-            role="admin",
+            role=AdminRole.ADMIN,
             created_utc=datetime.now(UTC),
         )
         session.add(admin)
