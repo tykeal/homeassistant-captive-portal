@@ -377,7 +377,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
 
     @app.get("/grants", tags=["grants"])
     async def list_grants(
-        _: None = Depends(enforce("grants.list")),  # noqa: B008
+        _: None = Depends(enforce("grants.list")),
     ) -> dict[str, list[Any]]:
         """List access grants (placeholder).
 

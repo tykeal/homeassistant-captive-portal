@@ -180,7 +180,7 @@ class HMACCSRFProtection:
             )
 
         parts = decoded.rsplit(".", 1)
-        if len(parts) != 2:  # noqa: PLR2004
+        if len(parts) != 2:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Malformed CSRF token",
@@ -202,7 +202,7 @@ class HMACCSRFProtection:
 
         # Verify timestamp
         payload_parts = payload.split(":")
-        if len(payload_parts) != 2:  # noqa: PLR2004
+        if len(payload_parts) != 2:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Malformed CSRF token payload",

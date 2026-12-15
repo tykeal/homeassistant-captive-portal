@@ -87,11 +87,11 @@ async def test_admin_grants_list_500_grants_p95(async_client: "AsyncClient") -> 
     p99_index = int(len(latencies_sorted) * 0.99)
     p99 = latencies_sorted[p99_index]
 
-    print("\nAdmin Grants List Benchmark (500 grants):")  # noqa: T201
-    print(f"  Samples: {len(latencies)}")  # noqa: T201
-    print(f"  p50: {p50:.2f}ms")  # noqa: T201
-    print(f"  p95: {p95:.2f}ms (target: <=1500ms)")  # noqa: T201
-    print(f"  p99: {p99:.2f}ms")  # noqa: T201
+    print("\nAdmin Grants List Benchmark (500 grants):")
+    print(f"  Samples: {len(latencies)}")
+    print(f"  p50: {p50:.2f}ms")
+    print(f"  p95: {p95:.2f}ms (target: <=1500ms)")
+    print(f"  p99: {p99:.2f}ms")
 
     # Assert against baseline
     assert p95 <= 1500.0, f"Admin grants list p95 latency {p95:.2f}ms exceeds 1500ms target"
@@ -163,10 +163,10 @@ async def test_admin_vouchers_list_200_vouchers_p95(
     p95_index = int(len(latencies_sorted) * 0.95)
     p95 = latencies_sorted[p95_index]
 
-    print("\nAdmin Vouchers List Benchmark (200 vouchers):")  # noqa: T201
-    print(f"  Samples: {len(latencies)}")  # noqa: T201
-    print(f"  p50: {p50:.2f}ms")  # noqa: T201
-    print(f"  p95: {p95:.2f}ms (target: <=1500ms)")  # noqa: T201
+    print("\nAdmin Vouchers List Benchmark (200 vouchers):")
+    print(f"  Samples: {len(latencies)}")
+    print(f"  p50: {p50:.2f}ms")
+    print(f"  p95: {p95:.2f}ms (target: <=1500ms)")
 
     assert p95 <= 1500.0, f"Admin vouchers list p95 latency {p95:.2f}ms exceeds 1500ms target"
 
@@ -232,9 +232,9 @@ async def test_admin_voucher_create_p95(
     p95_index = int(len(latencies_sorted) * 0.95)
     p95 = latencies_sorted[p95_index]
 
-    print("\nAdmin Voucher Create Benchmark:")  # noqa: T201
-    print(f"  Samples: {len(latencies)}")  # noqa: T201
-    print(f"  p50: {p50:.2f}ms")  # noqa: T201
-    print(f"  p95: {p95:.2f}ms (target: <=800ms)")  # noqa: T201
+    print("\nAdmin Voucher Create Benchmark:")
+    print(f"  Samples: {len(latencies)}")
+    print(f"  p50: {p50:.2f}ms")
+    print(f"  p95: {p95:.2f}ms (target: <=800ms)")
 
     assert p95 <= 800.0, f"Admin voucher create p95 latency {p95:.2f}ms exceeds 800ms target"

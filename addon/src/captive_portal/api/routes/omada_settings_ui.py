@@ -70,7 +70,7 @@ templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
 templates.env.globals["app_version"] = __version__
 
 
-def _get_current_admin(request: Request, db: Session = Depends(get_session)) -> AdminUser:  # noqa: B008
+def _get_current_admin(request: Request, db: Session = Depends(get_session)) -> AdminUser:
     """Get currently authenticated admin from session.
 
     Args:
