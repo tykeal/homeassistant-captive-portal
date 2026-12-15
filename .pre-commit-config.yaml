@@ -12,6 +12,10 @@ ci:
     Chore: pre-commit autoupdate
 
     Signed-off-by: pre-commit-ci[bot] <66853113+pre-commit-ci[bot]@users.noreply.github.com>
+  # mypy is a local hook that needs uv, which pre-commit.ci lacks; the
+  # Type Check workflow (.github/workflows/type-check.yaml) runs it.
+  skip:
+    - mypy
 
 
 repos:
@@ -73,22 +77,21 @@ repos:
         additional_dependencies:
           - setuptools
 
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: ad26ebfa797fcb9b8f83275937c1c1d6e126719c  # frozen: v2.4.1
+  # mypy runs in the project environment resolved from addon/uv.lock,
+  # not an isolated hook environment, so it checks against the same
+  # interpreter, dependencies and stubs as the test suite. pre-commit.ci
+  # has no uv, so the hook is in the ci skip list above; the Type Check
+  # workflow (.github/workflows/type-check.yaml) enforces it in CI.
+  # Targets come from 'files' in .mypy.ini (addon/src and tests).
+  - repo: local
     hooks:
       - id: mypy
-        files: ^(scripts|tests|custom_components|addon|src)/.+\.py$
-        args: [--config-file=.mypy.ini]
-        additional_dependencies:
-          - types-pytz
-          - types-PyYAML
-          - pytest
-          - pytest-asyncio
-          - fastapi
-          - sqlmodel
-          - pydantic
-          - httpx
-          - argon2-cffi>=25.1.0
+        name: mypy
+        language: system
+        pass_filenames: false
+        require_serial: true
+        types_or: [python, pyi]
+        entry: uv run --project addon --all-extras mypy --config-file=.mypy.ini
 
   - repo: https://github.com/fsfe/reuse-tool
     rev: bffd9abdccdd86e7926c871a31564913547552c9  # frozen: v6.3.0
