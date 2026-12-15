@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from captive_portal.models.access_grant import AccessGrant
-from captive_portal.models.admin_user import AdminUser
+from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.persistence.database import get_session
 from captive_portal.security.password_hashing import hash_password
 
@@ -34,7 +34,7 @@ async def test_admin_grants_list_500_grants_p95(async_client: "AsyncClient") -> 
             username="list_benchmark_admin",
             password_hash=hash_password("benchmark_password"),
             email="list_benchmark_admin@test.local",
-            role="admin",
+            role=AdminRole.ADMIN,
             created_utc=datetime.now(UTC),
         )
         session.add(admin)
@@ -118,7 +118,7 @@ async def test_admin_vouchers_list_200_vouchers_p95(
             username="voucher_list_admin",
             password_hash=hash_password("benchmark_password"),
             email="voucher_list_admin@test.local",
-            role="admin",
+            role=AdminRole.ADMIN,
             created_utc=datetime.now(UTC),
         )
         session.add(admin)
@@ -188,7 +188,7 @@ async def test_admin_voucher_create_p95(
             username="voucher_create_admin",
             password_hash=hash_password("benchmark_password"),
             email="voucher_create_admin@test.local",
-            role="admin",
+            role=AdminRole.ADMIN,
             created_utc=datetime.now(UTC),
         )
         session.add(admin)

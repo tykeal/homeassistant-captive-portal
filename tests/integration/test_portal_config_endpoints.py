@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from captive_portal.models.admin_user import AdminUser
+from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.persistence.database import get_session
 from captive_portal.security.password_hashing import hash_password
 
@@ -26,7 +26,7 @@ async def test_get_portal_config_default(async_client: "AsyncClient") -> None:
             username="config_test_admin",
             password_hash=hash_password("test_password"),
             email="config_test_admin@test.local",
-            role="admin",
+            role=AdminRole.ADMIN,
             created_utc=datetime.now(UTC),
         )
         session.add(admin)
@@ -61,7 +61,7 @@ async def test_update_portal_config(async_client: "AsyncClient") -> None:
             username="config_update_admin",
             password_hash=hash_password("test_password"),
             email="config_update_admin@test.local",
-            role="admin",
+            role=AdminRole.ADMIN,
             created_utc=datetime.now(UTC),
         )
         session.add(admin)
@@ -115,7 +115,7 @@ async def test_update_portal_config_partial(async_client: "AsyncClient") -> None
             username="config_partial_admin",
             password_hash=hash_password("test_password"),
             email="config_partial_admin@test.local",
-            role="admin",
+            role=AdminRole.ADMIN,
             created_utc=datetime.now(UTC),
         )
         session.add(admin)
@@ -172,7 +172,7 @@ async def test_portal_config_viewer_cannot_update(async_client: "AsyncClient") -
             username="config_viewer",
             password_hash=hash_password("test_password"),
             email="config_viewer@test.local",
-            role="viewer",
+            role=AdminRole.VIEWER,
             created_utc=datetime.now(UTC),
         )
         session.add(viewer)
@@ -206,7 +206,7 @@ async def test_portal_config_operator_can_view_not_update(async_client: "AsyncCl
             username="config_operator",
             password_hash=hash_password("test_password"),
             email="config_operator@test.local",
-            role="operator",
+            role=AdminRole.OPERATOR,
             created_utc=datetime.now(UTC),
         )
         session.add(operator)

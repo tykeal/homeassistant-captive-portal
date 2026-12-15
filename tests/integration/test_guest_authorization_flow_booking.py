@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from captive_portal.app import create_app
-from captive_portal.models.ha_integration_config import HAIntegrationConfig
+from captive_portal.models.ha_integration_config import HAIntegrationConfig, IdentifierAttr
 from captive_portal.models.rental_control_event import RentalControlEvent
 
 from .conftest import extract_csrf_token
@@ -26,7 +26,7 @@ class TestGuestAuthorizationFlowBooking:
         # Setup integration and event
         config = HAIntegrationConfig(
             integration_id="rental1",
-            auth_attribute="slot_code",
+            identifier_attr=IdentifierAttr.SLOT_CODE,
             checkout_grace_minutes=15,
         )
         db_session.add(config)
@@ -68,7 +68,7 @@ class TestGuestAuthorizationFlowBooking:
         """Redirect from detection URL with booking code."""
         config = HAIntegrationConfig(
             integration_id="rental1",
-            auth_attribute="slot_code",
+            identifier_attr=IdentifierAttr.SLOT_CODE,
             checkout_grace_minutes=15,
         )
         db_session.add(config)

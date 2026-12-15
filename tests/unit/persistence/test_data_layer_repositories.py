@@ -126,8 +126,8 @@ async def test_rental_control_repository_deletes_events_older_than_cutoff(
     assert new_event.id is not None
     old_event_id = old_event.id
     new_event_id = new_event.id
-    old_event.end_utc = datetime(2026, 1, 2, 10, 0)
-    new_event.end_utc = datetime(2026, 1, 5, 10, 0)
+    old_event.end_utc = datetime(2026, 1, 2, 10, 0, tzinfo=timezone.utc)
+    new_event.end_utc = datetime(2026, 1, 5, 10, 0, tzinfo=timezone.utc)
     db_session.add(old_event)
     db_session.add(new_event)
     db_session.commit()

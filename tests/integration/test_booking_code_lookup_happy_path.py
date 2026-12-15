@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlmodel import Session
 
-from captive_portal.models.ha_integration_config import HAIntegrationConfig
+from captive_portal.models.ha_integration_config import HAIntegrationConfig, IdentifierAttr
 from captive_portal.models.rental_control_event import RentalControlEvent
 from captive_portal.services.booking_code_validator import BookingCodeValidator
 
@@ -23,7 +23,7 @@ class TestBookingCodeLookupHappyPath:
         # Setup integration config
         config = HAIntegrationConfig(
             integration_id="rental1",
-            auth_attribute="slot_code",
+            identifier_attr=IdentifierAttr.SLOT_CODE,
             checkout_grace_minutes=15,
         )
         db_session.add(config)
@@ -56,7 +56,7 @@ class TestBookingCodeLookupHappyPath:
         """Event 1 is upcoming booking (start today or future)."""
         config = HAIntegrationConfig(
             integration_id="rental1",
-            auth_attribute="slot_code",
+            identifier_attr=IdentifierAttr.SLOT_CODE,
             checkout_grace_minutes=15,
         )
         db_session.add(config)
@@ -88,7 +88,7 @@ class TestBookingCodeLookupHappyPath:
         """Access allowed from start to end + grace_period."""
         config = HAIntegrationConfig(
             integration_id="rental1",
-            auth_attribute="slot_code",
+            identifier_attr=IdentifierAttr.SLOT_CODE,
             checkout_grace_minutes=30,
         )
         db_session.add(config)
@@ -121,7 +121,7 @@ class TestBookingCodeLookupHappyPath:
         """Back-to-back bookings sharing a code should grant the active stay."""
         config = HAIntegrationConfig(
             integration_id="rental1",
-            auth_attribute="slot_code",
+            identifier_attr=IdentifierAttr.SLOT_CODE,
             checkout_grace_minutes=15,
         )
         db_session.add(config)
