@@ -103,7 +103,7 @@ class GrantExpiryService:
     def _load_due_grants(self) -> list[_DueGrant]:
         """Load due active grant revocation fields in a short DB session."""
         with Session(self.engine) as session:
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            now = datetime.now(timezone.utc)
             statement: Any = (
                 select(AccessGrant)
                 .where(AccessGrant.status == GrantStatus.ACTIVE)

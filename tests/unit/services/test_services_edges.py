@@ -32,7 +32,7 @@ from captive_portal.services.voucher_service import (
     VoucherRedeemedError,
     VoucherService,
 )
-from captive_portal.utils.time_utils import utc_now
+from captive_portal.utils.time_utils import as_utc, utc_now
 
 
 class _AuditRepo:
@@ -538,3 +538,14 @@ async def test_revoke_replaces_naive_expiration_tzinfo() -> None:
     with pytest.raises(VoucherExpiredError):
         await service.revoke("NAIVEREVOKE", current_time=now)
     assert voucher.status == VoucherStatus.EXPIRED
+
+
+def test_as_utc_normalizes_naive_and_offset_datetimes() -> None:
+    """Naive values are treated as UTC and offsets are converted."""
+    naive = datetime(2026, 1, 1, 12, 0)
+    offset = datetime(2026, 1, 1, 7, 0, tzinfo=timezone(timedelta(hours=-5)))
+
+    assert as_utc(naive) == datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    assert as_utc(naive).tzinfo is timezone.utc
+    assert as_utc(offset) == datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    assert as_utc(offset).tzinfo is timezone.utc

@@ -9,6 +9,7 @@ from sqlmodel import col, select
 
 from captive_portal.models.voucher import Voucher
 from captive_portal.persistence.repository_base import BaseRepository
+from captive_portal.utils.time_utils import as_utc
 
 
 class VoucherRepository(BaseRepository[Voucher]):
@@ -86,14 +87,14 @@ class VoucherRepository(BaseRepository[Voucher]):
 
         from captive_portal.models.voucher import VoucherStatus
 
-        cutoff_naive = cutoff.replace(tzinfo=None) if cutoff.tzinfo else cutoff
+        cutoff_utc = as_utc(cutoff)
         age_ref = coalesce(Voucher.status_changed_utc, Voucher.created_utc)
 
         statement: Any = (
             select(func.count())
             .select_from(Voucher)
             .where(col(Voucher.status).in_([VoucherStatus.EXPIRED, VoucherStatus.REVOKED]))
-            .where(age_ref < cutoff_naive)
+            .where(age_ref < cutoff_utc)
         )
         result: int = self.session.exec(statement).one()
         return result
@@ -111,13 +112,13 @@ class VoucherRepository(BaseRepository[Voucher]):
 
         from captive_portal.models.voucher import VoucherStatus
 
-        cutoff_naive = cutoff.replace(tzinfo=None) if cutoff.tzinfo else cutoff
+        cutoff_utc = as_utc(cutoff)
         age_ref = coalesce(Voucher.status_changed_utc, Voucher.created_utc)
 
         statement: Any = (
             select(Voucher.code)
             .where(col(Voucher.status).in_([VoucherStatus.EXPIRED, VoucherStatus.REVOKED]))
-            .where(age_ref < cutoff_naive)
+            .where(age_ref < cutoff_utc)
         )
         results: list[str] = list(self.session.exec(statement).all())
         return results
@@ -136,13 +137,13 @@ class VoucherRepository(BaseRepository[Voucher]):
 
         from captive_portal.models.voucher import VoucherStatus
 
-        cutoff_naive = cutoff.replace(tzinfo=None) if cutoff.tzinfo else cutoff
+        cutoff_utc = as_utc(cutoff)
         age_ref = coalesce(Voucher.status_changed_utc, Voucher.created_utc)
 
         stmt = (
             sa_delete(Voucher)
             .where(col(Voucher.status).in_([VoucherStatus.EXPIRED, VoucherStatus.REVOKED]))
-            .where(age_ref < cutoff_naive)
+            .where(age_ref < cutoff_utc)
         )
         result: Any = self.session.execute(stmt)
         self.session.flush()

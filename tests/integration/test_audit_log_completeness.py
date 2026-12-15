@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from sqlmodel import select
 
-from captive_portal.models.admin_user import AdminUser
+from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.models.audit_log import AuditLog
 from captive_portal.persistence.database import get_session
 from captive_portal.security.password_hashing import hash_password
@@ -28,7 +28,7 @@ async def test_audit_log_admin_login(async_client: "AsyncClient") -> None:
             username="audit_login_test",
             password_hash=hash_password("test_password"),
             email="audit_login_test@test.local",
-            role="admin",
+            role=AdminRole.ADMIN,
             created_utc=datetime.now(UTC),
         )
         session.add(admin)
@@ -73,7 +73,7 @@ async def test_audit_log_voucher_creation(async_client: "AsyncClient") -> None:
             username="audit_voucher_admin",
             password_hash=hash_password("test_password"),
             email="audit_voucher_admin@test.local",
-            role="admin",
+            role=AdminRole.ADMIN,
             created_utc=datetime.now(UTC),
         )
         session.add(admin)
@@ -128,7 +128,7 @@ async def test_audit_log_required_fields(async_client: "AsyncClient") -> None:
             username="audit_fields_test",
             password_hash=hash_password("test_password"),
             email="audit_fields_test@test.local",
-            role="admin",
+            role=AdminRole.ADMIN,
             created_utc=datetime.now(UTC),
         )
         session.add(admin)

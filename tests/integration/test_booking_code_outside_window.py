@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlmodel import Session
 
-from captive_portal.models.ha_integration_config import HAIntegrationConfig
+from captive_portal.models.ha_integration_config import HAIntegrationConfig, IdentifierAttr
 from captive_portal.models.rental_control_event import RentalControlEvent
 from captive_portal.services.booking_code_validator import (
     BookingCodeValidator,
@@ -25,7 +25,7 @@ class TestBookingCodeOutsideWindow:
         """Booking not yet started."""
         config = HAIntegrationConfig(
             integration_id="rental1",
-            auth_attribute="slot_code",
+            identifier_attr=IdentifierAttr.SLOT_CODE,
             checkout_grace_minutes=15,
         )
         db_session.add(config)
@@ -53,7 +53,7 @@ class TestBookingCodeOutsideWindow:
         """Booking ended and grace period expired."""
         config = HAIntegrationConfig(
             integration_id="rental1",
-            auth_attribute="slot_code",
+            identifier_attr=IdentifierAttr.SLOT_CODE,
             checkout_grace_minutes=15,
         )
         db_session.add(config)

@@ -39,3 +39,20 @@ def utc_now() -> datetime:
         Current datetime in UTC timezone
     """
     return datetime.now(timezone.utc)
+
+
+def as_utc(dt: datetime) -> datetime:
+    """Normalize a datetime to an aware UTC value.
+
+    Naive values are treated as already being UTC, matching how
+    timestamps are persisted.
+
+    Args:
+        dt: Aware or naive datetime
+
+    Returns:
+        Equivalent datetime with UTC tzinfo
+    """
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
