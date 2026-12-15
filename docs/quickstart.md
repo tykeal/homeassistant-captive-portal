@@ -76,7 +76,7 @@ docker run -d \
    ```bash
    git clone https://github.com/tykeal/homeassistant-captive-portal.git
    cd homeassistant-captive-portal
-   uv sync
+   uv sync --project addon
    ```
 
 2. **Configure Environment**
@@ -87,7 +87,8 @@ docker run -d \
 
 3. **Run**
    ```bash
-   uv run captive-portal
+   uv run --project addon uvicorn captive_portal.app:create_app \
+     --factory --host 0.0.0.0 --port 8080 --env-file .env
    ```
 
 ## Configuration Options
