@@ -5,6 +5,7 @@
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import ValidationError
 
 from captive_portal.models.ha_integration_config import (
     HAIntegrationConfig,
@@ -27,10 +28,9 @@ def test_entity_mapping_identifier_attr_enum() -> None:
         )
         assert config.identifier_attr == attr
 
-    with pytest.raises(ValueError):
-        HAIntegrationConfig(
-            integration_id="test",
-            identifier_attr="invalid_attr",
+    with pytest.raises(ValidationError):
+        HAIntegrationConfig.model_validate(
+            {"integration_id": "test", "identifier_attr": "invalid_attr"}
         )
 
 

@@ -123,7 +123,7 @@ def test_portal_config_invalid_types() -> None:
     """Verify PortalConfig rejects invalid data types."""
     # WHEN/THEN: Invalid types raise ValidationError
     with pytest.raises(ValidationError):
-        PortalConfig(rate_limit_attempts="ten")
+        PortalConfig.model_validate({"rate_limit_attempts": "ten"})
 
     with pytest.raises(ValidationError):
-        PortalConfig(redirect_to_original_url=[])
+        PortalConfig.model_validate({"redirect_to_original_url": []})
