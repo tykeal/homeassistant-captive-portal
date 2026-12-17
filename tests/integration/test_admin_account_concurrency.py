@@ -4,7 +4,7 @@
 
 import asyncio
 from pathlib import Path
-from threading import Barrier, Lock
+from threading import Barrier, Event, Lock
 from typing import Any
 
 import pytest
@@ -14,6 +14,66 @@ from sqlmodel import Session, select
 from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.models.audit_log import AuditLog
 from tests.integration.admin_account_harness import ACCOUNTS, account_listener, staff_client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "changed", "status"),
+    [
+        ("role", AdminRole.AUDITOR, 403),
+        ("active", False, 401),
+        ("version", 10, 409),
+        ("session_generation", 10, 401),
+    ],
+)
+async def test_account_writer_rechecks_actor_after_admission(
+    tmp_path: Path, field: str, changed: object, status: int
+) -> None:
+    """Recheck the actor under SQLite's writer after a competing committed change."""
+    roles = {"willow": AdminRole.ADMIN, "cedar": AdminRole.ADMIN}
+    async with (
+        account_listener(tmp_path / "changed-authority.sqlite", roles) as (admin, ids),
+        staff_client(admin, "willow") as client,
+    ):
+        engine = admin.app.state.db_engine
+        loop = asyncio.get_running_loop()
+        paused = asyncio.Event()
+        resume = Event()
+        intercepted = False
+
+        def wait_before_begin(_conn: Any, _cursor: Any, stmt: str, *_args: Any) -> None:
+            """Pause the first account transaction before its decisive reads."""
+            nonlocal intercepted
+            if stmt == "BEGIN IMMEDIATE" and not intercepted:
+                intercepted = True
+                loop.call_soon_threadsafe(paused.set)
+                assert resume.wait(5)
+
+        event.listen(engine, "before_cursor_execute", wait_before_begin)
+        task = asyncio.create_task(
+            client.patch(f"{ACCOUNTS}/{ids['cedar']}", json={"email": "unused@example.com"})
+        )
+        try:
+            await asyncio.wait_for(paused.wait(), 3)
+            with Session(engine) as db:
+                actor = db.get(AdminUser, ids["willow"])
+                assert actor is not None
+                setattr(actor, field, changed)
+                db.commit()
+        finally:
+            resume.set()
+            try:
+                reply = await task
+            finally:
+                event.remove(engine, "before_cursor_execute", wait_before_begin)
+        assert reply.status_code == status
+        with Session(engine) as db:
+            target = db.get(AdminUser, ids["cedar"])
+            assert target is not None and target.email == "cedar@example.com"
+            changes = db.exec(
+                select(AuditLog).where(AuditLog.action == "admin.account.update")
+            ).one()
+            assert changes.outcome == "denied" and changes.actor == "willow"
 
 
 @pytest.mark.asyncio

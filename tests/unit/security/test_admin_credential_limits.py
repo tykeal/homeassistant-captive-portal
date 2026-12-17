@@ -79,7 +79,27 @@ async def test_worker_admission_and_running_cancellation() -> None:
             isinstance(error, CredentialUnavailable)
             for error in await asyncio.gather(*queued, return_exceptions=True)
         )
+        waiting = asyncio.create_task(workers.run(lambda: pytest.fail("Cancelled worker ran")))
+        await asyncio.sleep(0)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
     finally:
         release.set()
         await asyncio.gather(first, second, return_exceptions=True)
+    assert await workers.run(lambda: 42) == 42
+
+
+@pytest.mark.asyncio
+async def test_worker_failure_releases_capacity() -> None:
+    """A failing invocation propagates the error and returns its worker slot."""
+    workers = CredentialWorkers()
+
+    def fail() -> int:
+        """Raise an ordinary worker-side failure."""
+        raise ValueError("synthetic worker failure")
+
+    for _ in range(3):
+        with pytest.raises(ValueError, match="synthetic worker failure"):
+            await workers.run(fail)
     assert await workers.run(lambda: 42) == 42

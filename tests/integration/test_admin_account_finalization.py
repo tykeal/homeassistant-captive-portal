@@ -3,6 +3,7 @@
 """Exercise safe rollback and response behavior at the account writer."""
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -13,6 +14,8 @@ from sqlalchemy.exc import OperationalError
 from sqlmodel import Session
 
 from captive_portal.models.admin_user import AdminRole, AdminUser
+from captive_portal.security import session_middleware
+from captive_portal.security.session_middleware import apply_runtime_session_config
 from tests.integration.admin_account_harness import ACCOUNTS, account_listener, staff_client
 
 
@@ -50,8 +53,58 @@ async def test_failed_account_audit_never_publishes_revocation(
 
 
 @pytest.mark.asyncio
-async def test_logout_before_the_final_check_aborts_account_write(tmp_path: Path) -> None:
-    """Logout can win while an audited write is staged but not finalized."""
+async def test_busy_writer_returns_safe_unavailable_without_revoking(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Keep the original account and session when SQLite admits neither write nor audit."""
+    roles = {"willow": AdminRole.ADMIN, "cedar": AdminRole.AUDITOR}
+    async with (
+        account_listener(tmp_path / "busy-writer.sqlite", roles) as (admin, ids),
+        staff_client(admin, "willow") as willow,
+        staff_client(admin, "cedar") as cedar,
+    ):
+        engine = admin.app.state.db_engine
+
+        def fail_fast(_conn: Any, cursor: Any, sql: str, *_args: Any) -> None:
+            """Use a zero waiting budget for this isolated failure test."""
+            if sql == "BEGIN IMMEDIATE":
+                cursor.execute("PRAGMA busy_timeout = 0")
+
+        with engine.connect() as blocker:
+            blocker.exec_driver_sql("BEGIN IMMEDIATE")
+            event.listen(engine, "before_cursor_execute", fail_fast)
+            try:
+                reply = await willow.patch(f"{ACCOUNTS}/{ids['cedar']}", json={"active": False})
+            finally:
+                event.remove(engine, "before_cursor_execute", fail_fast)
+                blocker.rollback()
+        assert reply.status_code == 503
+        assert reply.json() == {"detail": "Account operation temporarily unavailable. Try again."}
+        assert "database is locked" not in caplog.text
+        assert "Account denial audit unavailable" in caplog.text
+        assert (await cedar.get("/api/grants/")).status_code == 200
+        with Session(engine) as db:
+            staff = db.get(AdminUser, ids["cedar"])
+            assert staff is not None and staff.active and staff.session_generation == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalidate", ["logout", "timeout", "refresh"])
+async def test_invalid_session_before_final_check_aborts_account_write(
+    tmp_path: Path, invalidate: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Logout or expiry can win while an audited write is staged but not finalized."""
+    now = datetime.now(UTC)
+
+    class Clock:
+        """Return a controllable time for the initiating session."""
+
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            """Use the fixture clock rather than real elapsed time."""
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(session_middleware, "datetime", Clock)
     roles = {"willow": AdminRole.ADMIN, "cedar": AdminRole.AUDITOR}
     async with (
         account_listener(tmp_path / "concurrent-logout.sqlite", roles) as (admin, ids),
@@ -77,7 +130,13 @@ async def test_logout_before_the_final_check_aborts_account_write(tmp_path: Path
         )
         try:
             await asyncio.wait_for(staged.wait(), 3)
-            assert (await client.post("/api/admin/auth/logout")).status_code == 200
+            if invalidate == "logout":
+                assert (await client.post("/api/admin/auth/logout")).status_code == 200
+            elif invalidate == "timeout":
+                now += timedelta(minutes=31)
+            else:
+                now += timedelta(minutes=10)
+                await apply_runtime_session_config(admin.app.state, 5, 8)
         finally:
             resume.set()
             result = await task

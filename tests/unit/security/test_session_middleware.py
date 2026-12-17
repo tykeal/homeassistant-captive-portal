@@ -8,6 +8,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
 from starlette.types import Receive, Scope, Send
 
 from captive_portal.security.session_middleware import (
@@ -61,6 +63,29 @@ def test_session_ends_at_exact_absolute_expiry() -> None:
         expires_utc=now,
     )
     assert store._is_expired(session, SessionConfig(), now)
+
+
+def test_store_only_middleware_evicts_expired_and_ignores_unknown_cookie() -> None:
+    """Keep the original store-only authentication mode fail-closed."""
+    app = FastAPI()
+    store = SessionStore()
+    config = SessionConfig()
+    app.add_middleware(SessionMiddleware, store=store, config=config)
+
+    @app.get("/")
+    def identity(request: Request) -> dict[str, bool]:
+        """Report whether middleware established a session."""
+        return {"authenticated": request.state.admin_id is not None}
+
+    session_id = store.create(uuid4(), config)
+    session = store.get(session_id)
+    assert session is not None
+    session.expires_utc = datetime.now(UTC) - timedelta(seconds=1)
+    with TestClient(app, base_url="https://testserver") as client:
+        client.cookies.set(config.cookie_name, session_id)
+        assert client.get("/").json() == {"authenticated": False}
+        assert store.get(session_id) is None
+        assert client.get("/").json() == {"authenticated": False}
 
 
 def test_middleware_uses_current_max_hours() -> None:

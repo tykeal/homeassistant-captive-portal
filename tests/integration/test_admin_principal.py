@@ -2,16 +2,73 @@
 # SPDX-License-Identifier: Apache-2.0
 """Verify session eligibility against the current account on the admin listener."""
 
+import asyncio
 from pathlib import Path
+from threading import Event
 from typing import Any
 
 import pytest
 from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session
 
 from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.security.password_hashing import hash_password
+from tests.integration.admin_account_harness import ACCOUNTS, account_listener, staff_client
 from tests.integration.omada_reload_harness import listeners
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interrupt", ["logout", "unavailable", "missing-engine"])
+async def test_lookup_rejects_an_interrupted_live_session(
+    tmp_path: Path,
+    interrupt: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Do not publish request identity after logout or unavailable storage."""
+    async with (
+        account_listener(tmp_path / "lookup-interrupted.sqlite", {"willow": AdminRole.ADMIN}) as (
+            admin,
+            _,
+        ),
+        staff_client(admin, "willow") as client,
+    ):
+        engine = admin.app.state.db_engine
+        store = admin.app.state.session_store
+        cookie = client.cookies["session_id"]
+        loop = asyncio.get_running_loop()
+        reading = asyncio.Event()
+        resume = Event()
+
+        def pause_lookup(_conn: Any, _cursor: Any, sql: str, *_args: Any) -> None:
+            """Pause the live read without holding the finalization gate."""
+            if "FROM adminuser" not in sql or "password_hash" in sql:
+                return
+            if interrupt == "unavailable":
+                raise OperationalError("private query", {"bound": "lookup-sentinel"}, Exception())
+            loop.call_soon_threadsafe(reading.set)
+            assert resume.wait(5)
+
+        if interrupt == "missing-engine":
+            with monkeypatch.context() as scoped:
+                scoped.setattr(admin.app.state, "db_engine", None)
+                reply = await client.get(ACCOUNTS)
+        else:
+            event.listen(engine, "before_cursor_execute", pause_lookup)
+            task = asyncio.create_task(client.get(ACCOUNTS))
+            try:
+                if interrupt == "logout":
+                    await asyncio.wait_for(reading.wait(), 3)
+                    assert await store.discard(cookie)
+            finally:
+                resume.set()
+                try:
+                    reply = await task
+                finally:
+                    event.remove(engine, "before_cursor_execute", pause_lookup)
+        assert reply.status_code == 401
+        assert "lookup-sentinel" not in caplog.text
 
 
 @pytest.mark.asyncio

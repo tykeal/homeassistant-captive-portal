@@ -122,6 +122,14 @@ async def test_accounts_listing_create_and_strict_edit(tmp_path: Path) -> None:
             "password": "suede mountain cabinet",
         }
         assert (await client.post(ACCOUNTS, json=creation)).status_code == 422
+        assert (
+            await client.post(ACCOUNTS, json={**creation, "role": "viewer", "username": " "})
+        ).status_code == 422
+        assert (
+            await client.post(
+                ACCOUNTS, json={**creation, "role": "viewer", "email": f"brook@{'a' * 253}.com"}
+            )
+        ).status_code == 422
         created = await client.post(ACCOUNTS, json={**creation, "role": "viewer"})
         assert created.status_code == 201 and set(created.json()) == _FIELDS
         assert created.json()["active"]
@@ -140,6 +148,11 @@ async def test_accounts_listing_create_and_strict_edit(tmp_path: Path) -> None:
             assert denied.status_code == 422 and "synthetic-sentinel" not in denied.text
         assert (await client.get(ACCOUNTS)).json()[0]["email"] == "amber@example.com"
         new_path = f"{ACCOUNTS}/{created.json()['id']}"
+        denied = await client.request("DELETE", new_path, content=b"{}")
+        assert denied.status_code == 422
+        assert (
+            await client.patch(f"{ACCOUNTS}/not-a-uuid", json={"active": False})
+        ).status_code == 422
         deleted = await client.delete(new_path)
         assert deleted.status_code == 204 and deleted.content == b""
         assert (await client.patch(new_path, json={"role": "operator"})).status_code == 404
@@ -152,6 +165,10 @@ async def test_accounts_listing_create_and_strict_edit(tmp_path: Path) -> None:
                 location, json={"active": False}, headers={"X-CSRF-Token": token}
             )
             assert denied.status_code == 403
+        issued = client.headers["X-CSRF-Token"]
+        duplicate = [("X-CSRF-Token", issued), ("X-CSRF-Token", issued)]
+        denied = await client.patch(location, json={"active": False}, headers=duplicate)
+        assert denied.status_code == 403
 
 
 @pytest.mark.asyncio

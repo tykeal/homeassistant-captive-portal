@@ -3,6 +3,8 @@
 """Ensure a database failure cannot commit unaudited account changes."""
 
 from pathlib import Path
+from sqlite3 import OperationalError as SQLiteOperationalError
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import event
@@ -13,8 +15,28 @@ from sqlmodel import Session, create_engine, select
 from captive_portal.models.admin_user import AdminUser
 from captive_portal.models.audit_log import AuditLog
 from captive_portal.persistence.database import init_db
-from captive_portal.services.account_audit import AccountStorageUnavailable, account_write
+from captive_portal.services.account_audit import (
+    AccountStorageUnavailable,
+    _rollback_connection,
+    account_write,
+)
 from captive_portal.services.audit_service import AuditService
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_rollback_never_returns_a_broken_connection_to_the_pool(closed: bool) -> None:
+    """Skip a released connection and invalidate rather than reuse one that cannot roll back."""
+    connection = Mock(spec=Connection)
+    connection.closed = closed
+    connection.invalidated = False
+    connection.connection.rollback.side_effect = SQLiteOperationalError("synthetic I/O failure")
+    _rollback_connection(connection)
+    if closed:
+        connection.connection.rollback.assert_not_called()
+        connection.invalidate.assert_not_called()
+    else:
+        connection.connection.rollback.assert_called_once_with()
+        connection.invalidate.assert_called_once_with()
 
 
 @pytest.mark.parametrize("failure", ["none", "staging", "commit"])
