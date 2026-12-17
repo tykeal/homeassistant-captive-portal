@@ -22,6 +22,7 @@ from captive_portal.config.omada_config import build_checked_omada_config
 from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.omada_guest_status import OmadaGuestStatus
+from captive_portal.persistence.database import run_db_work
 from captive_portal.persistence.omada_reload_repository import (
     FRESHNESS,
     guest_display_state,
@@ -97,16 +98,60 @@ class GuestOmadaMonitor:
         *args: P.args,
         **kwargs: P.kwargs,
     ) -> T:
+        """Run an attempt transaction with optional cancellation notification."""
+        return await self._write_attempt(on_cancel, None, call, *args, **kwargs)
+
+    async def write_reservation[**P, T](
+        self,
+        discard: Callable[[T], None],
+        call: Callable[P, T],
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> T:
+        """Run a reservation and discard its undispatched result on cancellation."""
+        return await self._write_attempt(None, discard, call, *args, **kwargs)
+
+    async def _write_attempt[**P, T](
+        self,
+        on_cancel: Callable[[], None] | None,
+        discard: Callable[[T], None] | None,
+        call: Callable[P, T],
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> T:
         """Queue local writers and drain an owned transaction before releasing its slot."""
         async with self.captive_writer:
             future = self._submit_db(call, *args, **kwargs)
+            # Shutdown must also wait for any follow-up DB work on a cancelled reserve.
+            owned = asyncio.get_running_loop().create_future()
+            self._pending_db.add(owned)
             try:
                 return await asyncio.shield(future)
             except asyncio.CancelledError:
                 if on_cancel is not None:
                     on_cancel()
-                await asyncio.wait((future,))
+                while not future.done():
+                    with suppress(asyncio.CancelledError):
+                        await asyncio.wait((future,))
+                if discard is not None:
+                    await self._discard_cancelled_reservation(future, discard)
                 raise
+            finally:
+                owned.set_result(None)
+                self._pending_db.discard(owned)
+
+    async def _discard_cancelled_reservation[T](
+        self, future: asyncio.Future[T], discard: Callable[[T], None]
+    ) -> None:
+        """Release a committed reservation known not to have dispatched."""
+        if future.cancelled() or future.exception() is not None:
+            return
+        try:
+            await run_db_work(discard, future.result())
+        except (SQLAlchemyError, TimeoutError) as exc:
+            logger.warning("Could not discard cancelled reservation (%s)", type(exc).__name__)
 
     def _db_finished(self, future: asyncio.Future[Any]) -> None:
         """Retire completed operations and retrieve errors from abandoned waits."""

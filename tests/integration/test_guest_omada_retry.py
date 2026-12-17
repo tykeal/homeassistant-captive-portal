@@ -527,6 +527,54 @@ async def test_cancelled_controller_wait_releases_voucher_for_retry(
         assert writes == 2
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "codes"),
+    [("reserve_booking", ("0123", "4567")), ("reserve_voucher", ("CANCEL03", "CANCEL04"))],
+)
+async def test_cancelled_reservation_discards_undispatched_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, codes: tuple[str, str]
+) -> None:
+    """Cancel after commit but before the reserve worker returns to the HTTP handler."""
+    loop = asyncio.get_running_loop()
+    waiting, resume = asyncio.Event(), Event()
+    reserve = getattr(CaptiveAttemptService, method)
+
+    def held_reserve(service: CaptiveAttemptService, *args: Any, **kwargs: Any) -> AccessGrant:
+        """Return a real persisted reservation only after the request is cancelled."""
+        grant: AccessGrant = reserve(service, *args, **kwargs)
+        loop.call_soon_threadsafe(waiting.set)
+        assert resume.wait(3)
+        return grant
+
+    async def unexpected_dispatch(*_args: object, **_kwargs: object) -> None:
+        """The cancelled request must never contact the controller."""
+        pytest.fail("cancelled reservation dispatched")
+
+    monkeypatch.setattr(module, "build_checked_omada_config", _probe)
+    monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
+    monkeypatch.setattr(OmadaLegacyAdapter, "authorize", unexpected_dispatch)
+    monkeypatch.setattr(CaptiveAttemptService, method, held_reserve)
+    async with listeners(tmp_path / "cancel-reserve.sqlite") as (ingress, guest):
+        engine = ingress.app.state.db_engine
+        with Session(engine) as session:
+            assert save_settings(session, _enable) is not None
+            _seed_codes(session, codes)
+        await guest.app.state.captive_omada.poll()
+        pending = asyncio.create_task(_submit_code(guest, "POST", codes[0]))
+        try:
+            await asyncio.wait_for(waiting.wait(), 2)
+        finally:
+            pending.cancel()
+            await asyncio.sleep(0)
+            resume.set()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+        with Session(engine) as session:
+            assert session.exec(select(AccessGrant)).all() == []
+            assert session.exec(select(CaptiveRevokeJob)).all() == []
+
+
 def _pinned_site_for_revoke(adapter: Any, backend: OmadaBackend) -> str:
     """Verify backend-specific pins and return the site used for revocation."""
     if backend == "openapi":

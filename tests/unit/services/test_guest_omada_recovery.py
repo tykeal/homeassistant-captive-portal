@@ -73,6 +73,56 @@ async def test_monitor_owns_cancelled_attempt_transactions(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "reserve", "discard"])
+async def test_shutdown_drains_cancelled_reservation_discard(
+    db_engine: Engine, failure: str | None
+) -> None:
+    """Keep the cleanup owned even if shutdown starts while the reserve is outstanding."""
+    monitor = module.GuestOmadaMonitor(db_engine, publish=False)
+    loop = asyncio.get_running_loop()
+    reserving, discarding = asyncio.Event(), asyncio.Event()
+    return_result, finish_discard = Event(), Event()
+
+    def reserve() -> int:
+        """Stop the worker before returning its would-be reservation."""
+        loop.call_soon_threadsafe(reserving.set)
+        assert return_result.wait(5)
+        if failure == "reserve":
+            raise TimeoutError
+        return 42
+
+    def discard(result: int) -> None:
+        """Stop cancellation cleanup while shutdown waits for database ownership."""
+        assert result == 42
+        loop.call_soon_threadsafe(discarding.set)
+        assert finish_discard.wait(5)
+        if failure == "discard":
+            raise TimeoutError
+
+    writer = asyncio.create_task(monitor.write_reservation(discard, reserve))
+    try:
+        await asyncio.wait_for(reserving.wait(), 2)
+        writer.cancel()
+        monitor.begin_shutdown()
+        draining = asyncio.create_task(monitor.drain_database())
+        await asyncio.sleep(0)
+        assert not draining.done()
+        return_result.set()
+        if failure != "reserve":
+            await asyncio.wait_for(discarding.wait(), 2)
+            assert not draining.done()
+            writer.cancel()
+    finally:
+        return_result.set()
+        finish_discard.set()
+        with pytest.raises(asyncio.CancelledError):
+            await writer
+        await monitor.drain_database()
+    await draining
+    assert discarding.is_set() is (failure != "reserve")
+
+
+@pytest.mark.asyncio
 async def test_publication_worker_cannot_commit_after_its_budget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -123,10 +123,11 @@ class CaptiveRequest:
     async def reserve_booking(self, grant: AccessGrant) -> AccessGrant:
         """Reserve an eligible booking using the admitted revision."""
         monitor, runtime = await self._admit()
+        service = CaptiveAttemptService(monitor.engine)
         try:
-            return await monitor.write_attempt(
-                None,
-                CaptiveAttemptService(monitor.engine).reserve_booking,
+            return await monitor.write_reservation(
+                lambda reserved: service.release(reserved.id),
+                service.reserve_booking,
                 grant,
                 revision=runtime.revision,
                 generation=runtime.generation if monitor.publish else None,
@@ -145,10 +146,11 @@ class CaptiveRequest:
     async def reserve_voucher(self, code: str, mac: str) -> AccessGrant:
         """Reserve an eligible voucher slot without redeeming it."""
         monitor, runtime = await self._admit()
+        service = CaptiveAttemptService(monitor.engine)
         try:
-            return await monitor.write_attempt(
-                None,
-                CaptiveAttemptService(monitor.engine).reserve_voucher,
+            return await monitor.write_reservation(
+                lambda reserved: service.release(reserved.id),
+                service.reserve_voucher,
                 code,
                 mac,
                 revision=runtime.revision,
