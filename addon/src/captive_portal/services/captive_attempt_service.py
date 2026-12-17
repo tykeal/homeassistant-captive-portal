@@ -85,9 +85,8 @@ def _check_revision(
     return config
 
 
-def _eligible_voucher(session: Session, code: str, now: datetime) -> Voucher:
+def _eligible_voucher(voucher: Voucher | None, now: datetime) -> Voucher:
     """Recheck eligibility without updating activation, counts or lifecycle."""
-    voucher = session.get(Voucher, code)
     if voucher is None or voucher.status in {VoucherStatus.REVOKED, VoucherStatus.EXPIRED}:
         raise VoucherRedemptionError("This code is no longer valid.")
     if voucher.is_activated_for_expiry and voucher.expires_utc < now:
@@ -147,12 +146,12 @@ def _finalize_voucher(session: Session, grant: AccessGrant, code: str, now: date
     """Verify the original voucher still owns the lease and has capacity."""
     if grant.voucher_code != code:
         raise LeaseLost
-    voucher = _eligible_voucher(session, code, now)
-    grants = AccessGrantRepository(session)
-    if (
-        grants.count_active_by_voucher_code(code, now=now, include_leases=False, exclude=grant.id)
-        >= voucher.max_devices
-    ):
+    state = AccessGrantRepository(session).voucher_finalization_state(code, now, grant.id)
+    if state is None:
+        raise VoucherRedemptionError("This code is no longer valid.")
+    voucher, occupied = state
+    _eligible_voucher(voucher, now)
+    if occupied >= voucher.max_devices:
         raise VoucherDeviceLimitError("This code has reached its maximum number of devices.")
     account_voucher_use(voucher, now)
 
@@ -230,7 +229,7 @@ class CaptiveAttemptService:
         """Reserve a voucher slot without consuming it."""
         with self._writer() as session:
             now = self.clock()
-            voucher = _eligible_voucher(session, code, now)
+            voucher = _eligible_voucher(session.get(Voucher, code), now)
             _available_slot(AccessGrantRepository(session), voucher, mac, now)
             config = _check_revision(
                 session, revision, generation, now, mac if revoke_target is not None else None
@@ -249,9 +248,11 @@ class CaptiveAttemptService:
         success_audit: AuditLog | None = None,
         guest_evidence: tuple[int, str] | None = None,
         can_confirm: Callable[[], bool] | None = None,
+        on_confirmation: Callable[[], None] | None = None,
         cancelled: Callable[[], bool] | None = None,
     ) -> AccessGrant:
         """Commit activation, voucher use and success audit after confirmed controller I/O."""
+        published = False
         with self._writer(cancelled) as session:
             now = self.clock()
             grant = _live_reservation(session, attempt.id, now)
@@ -268,7 +269,9 @@ class CaptiveAttemptService:
             grant.updated_utc = now
             if guest_evidence is not None and can_confirm is not None and can_confirm():
                 revision, generation = guest_evidence
-                confirm_guest_access(session, revision=revision, generation=generation, now=now)
+                published = confirm_guest_access(
+                    session, revision=revision, generation=generation, now=now
+                )
             if success_audit is not None:
                 session.add(success_audit)
             session.exec(
@@ -276,6 +279,8 @@ class CaptiveAttemptService:
                 .where(col(CaptiveRevokeJob.id) == grant.id)
                 .values(expiry=True, due_utc=_utc(grant.end_utc))
             )
+        if published and on_confirmation is not None:
+            on_confirmation()
         return grant
 
     def release(

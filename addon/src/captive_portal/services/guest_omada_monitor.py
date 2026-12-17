@@ -61,6 +61,7 @@ class GuestOmadaMonitor:
         self._check = check or build_checked_omada_config
         self._monotonic = monotonic
         self._next_check = 0.0
+        self._confirmed_generation: str | None = None
         self._invalidation = 0
         self._stopping = False
         self._pending_db: set[asyncio.Future[Any]] = set()
@@ -269,6 +270,14 @@ class GuestOmadaMonitor:
         """Return a locally fresh candidate; reservation must still read committed evidence."""
         snapshot = self.snapshot
         return snapshot if snapshot is not None and self.is_current(snapshot) else None
+
+    def needs_confirmation(self, runtime: CheckedRuntime) -> bool:
+        """Check evidence only once per continuously healthy runtime generation."""
+        return self._confirmed_generation != runtime.generation and self.is_current(runtime)
+
+    def record_confirmed_generation(self, runtime: CheckedRuntime) -> None:
+        """Remember only a generation whose positive evidence already committed."""
+        self._confirmed_generation = runtime.generation
 
     def _forget_snapshot(self) -> None:
         """Invalidate local evidence and fence any outstanding probe result."""

@@ -38,8 +38,16 @@ from captive_portal.models.audit_log import AuditLog
 from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.voucher import Voucher, VoucherStatus
-from captive_portal.persistence.omada_reload_repository import read_settings, save_settings
-from captive_portal.services import captive_revoke_service, captive_revoke_target
+from captive_portal.persistence.omada_reload_repository import (
+    confirm_guest_access,
+    read_settings,
+    save_settings,
+)
+from captive_portal.services import (
+    captive_attempt_service,
+    captive_revoke_service,
+    captive_revoke_target,
+)
 from captive_portal.services import grant_expiry_service as expiry
 from captive_portal.services import guest_omada_monitor as module
 from captive_portal.services.audit_service import AuditService
@@ -283,6 +291,44 @@ async def test_unconfirmed_write_does_not_consume_and_same_device_can_retry(
                 assert voucher.redeemed_count == 1 and voucher.status == VoucherStatus.ACTIVE
         _, report = read_settings(engine)
         assert report is not None and report.access_confirmed is not use_ingress
+
+
+@pytest.mark.asyncio
+async def test_guest_confirmation_is_written_once_per_continuous_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only reuse committed confirmation for the same continuously checked runtime."""
+    generations: list[str] = []
+
+    def observe(session: Session, *, revision: int, generation: str, now: datetime) -> bool:
+        """Track actual edits to the persisted guest evidence."""
+        generations.append(generation)
+        return confirm_guest_access(session, revision=revision, generation=generation, now=now)
+
+    async def authorize(_adapter: OmadaLegacyAdapter, **_kwargs: object) -> dict[str, str]:
+        """Return a positive controller acknowledgment for each request."""
+        return {"grant_id": "confirmed", "status": "active"}
+
+    monkeypatch.setattr(captive_attempt_service, "confirm_guest_access", observe)
+    monkeypatch.setattr(module, "build_checked_omada_config", _probe)
+    monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
+    monkeypatch.setattr(OmadaLegacyAdapter, "authorize", authorize)
+    async with listeners(tmp_path / "confirmation-cache.sqlite") as (ingress, guest):
+        engine = ingress.app.state.db_engine
+        monitor = guest.app.state.captive_omada
+        with Session(engine) as session:
+            assert save_settings(session, _enable) is not None
+            _seed_codes(session, ("CACHE001", "CACHE002"))
+        await monitor.poll()
+        assert await _submit_code(guest, "POST", "CACHE001") == 303
+        assert await _submit_code(guest, "POST", "CACHE002") == 303
+        assert generations == [monitor.snapshot.generation]
+        with Session(engine) as session:
+            assert save_settings(session, _enable) is not None
+            _seed_codes(session, ("CACHE003", "CACHE004"))
+        await monitor.poll()
+        assert await _submit_code(guest, "POST", "CACHE003") == 303
+        assert len(generations) == 2 and generations[0] != generations[1]
 
 
 @pytest.mark.asyncio

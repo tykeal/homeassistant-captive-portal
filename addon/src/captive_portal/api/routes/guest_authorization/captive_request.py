@@ -183,7 +183,8 @@ class CaptiveRequest:
                 controller_grant_id=controller_id,
                 success_audit=success_audit,
                 guest_evidence=(runtime.revision, runtime.generation) if monitor.publish else None,
-                can_confirm=lambda: monitor.is_current(runtime),
+                can_confirm=lambda: monitor.needs_confirmation(runtime),
+                on_confirmation=lambda: monitor.record_confirmed_generation(runtime),
                 cancelled=cancelled.is_set,
             )
             committed = True

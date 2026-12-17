@@ -11,6 +11,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import col, select
 
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
+from captive_portal.models.voucher import Voucher
 from captive_portal.persistence.repository_base import BaseRepository
 
 
@@ -127,6 +128,22 @@ class AccessGrantRepository(BaseRepository[AccessGrant]):
         )
         counted, same_device = self.session.exec(statement).one()
         return counted, same_device
+
+    def voucher_finalization_state(
+        self, code: str, now: datetime, exclude: UUID
+    ) -> tuple[Voucher, int] | None:
+        """Return the voucher and occupied capacity in one finalization read."""
+        capacity = (
+            select(func.count())
+            .select_from(AccessGrant)
+            .where(
+                col(AccessGrant.voucher_code) == code,
+                col(AccessGrant.id) != exclude,
+                _counted_grant(now, include_leases=False),
+            )
+            .scalar_subquery()
+        )
+        return self.session.exec(select(Voucher, capacity).where(col(Voucher.code) == code)).first()
 
     def count_active_by_voucher_codes(self, codes: list[str]) -> dict[str, int]:
         """Batch-count active or pending grants per voucher code.
