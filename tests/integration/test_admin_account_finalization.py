@@ -20,7 +20,15 @@ from captive_portal.security.session_middleware import (
     apply_runtime_session_config,
     refresh_runtime_session_config,
 )
-from tests.integration.admin_account_harness import ACCOUNTS, account_listener, staff_client
+from tests.integration.admin_account_harness import (
+    ACCOUNTS,
+    STAFF_FIXTURE,
+    account_listener,
+    staff_client,
+)
+
+_ROTATE = "/api/admin/auth/password"
+_PASSWORDS = {"current_password": STAFF_FIXTURE, "new_password": "separate alpine cabinet"}
 
 
 @pytest.mark.asyncio
@@ -94,14 +102,15 @@ async def test_busy_writer_returns_safe_unavailable_without_revoking(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("compete", ["cancel", "logout", "refresh"])
+@pytest.mark.parametrize("rotate", [False, True])
 async def test_admitted_revocation_survives_missing_local_cleanup(
-    tmp_path: Path, compete: str, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, compete: str, rotate: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Once committed, the generation fences old sessions even without local purging."""
     roles = {"willow": AdminRole.ADMIN, "cedar": AdminRole.AUDITOR}
     async with (
         account_listener(tmp_path / "durable-revocation.sqlite", roles) as (admin, ids),
-        staff_client(admin, "willow") as willow,
+        staff_client(admin, "cedar" if rotate else "willow") as willow,
         staff_client(admin, "cedar") as cedar,
     ):
         state = admin.app.state
@@ -133,7 +142,9 @@ async def test_admitted_revocation_survives_missing_local_cleanup(
 
         event.listen(state.db_engine, "commit", pause)
         task = asyncio.create_task(
-            willow.patch(f"{ACCOUNTS}/{ids['cedar']}", json={"active": False})
+            willow.post(_ROTATE, json=_PASSWORDS)
+            if rotate
+            else willow.patch(f"{ACCOUNTS}/{ids['cedar']}", json={"active": False})
         )
         try:
             await asyncio.wait_for(committing.wait(), 3)
@@ -151,7 +162,7 @@ async def test_admitted_revocation_survives_missing_local_cleanup(
                     with pytest.raises(asyncio.CancelledError):
                         await task
                 else:
-                    assert (await task).status_code == 200
+                    assert (await task).status_code == (204 if rotate else 200)
                     assert contender is not None
                     await contender
             finally:
@@ -161,13 +172,14 @@ async def test_admitted_revocation_survives_missing_local_cleanup(
         assert (await cedar.get("/api/grants/")).status_code == 401
         with Session(state.db_engine) as db:
             staff = db.get(AdminUser, ids["cedar"])
-            assert staff is not None and not staff.active and staff.session_generation == 2
+            assert staff is not None and staff.active is rotate and staff.session_generation == 2
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("invalidate", ["logout", "timeout", "refresh"])
+@pytest.mark.parametrize("rotate", [False, True])
 async def test_invalid_session_before_final_check_aborts_account_write(
-    tmp_path: Path, invalidate: str, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, invalidate: str, rotate: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Logout or expiry can win while an audited write is staged but not finalized."""
     now = datetime.now(UTC)
@@ -184,7 +196,7 @@ async def test_invalid_session_before_final_check_aborts_account_write(
     roles = {"willow": AdminRole.ADMIN, "cedar": AdminRole.AUDITOR}
     async with (
         account_listener(tmp_path / "concurrent-logout.sqlite", roles) as (admin, ids),
-        staff_client(admin, "willow") as client,
+        staff_client(admin, "cedar" if rotate else "willow") as client,
     ):
         engine = admin.app.state.db_engine
         loop = asyncio.get_running_loop()
@@ -202,7 +214,9 @@ async def test_invalid_session_before_final_check_aborts_account_write(
 
         event.listen(engine, "before_cursor_execute", pause_audit)
         task = asyncio.create_task(
-            client.patch(f"{ACCOUNTS}/{ids['cedar']}", json={"active": False})
+            client.post(_ROTATE, json=_PASSWORDS)
+            if rotate
+            else client.patch(f"{ACCOUNTS}/{ids['cedar']}", json={"active": False})
         )
         try:
             await asyncio.wait_for(staged.wait(), 3)
@@ -220,4 +234,4 @@ async def test_invalid_session_before_final_check_aborts_account_write(
         assert result.status_code == 401
         with Session(engine) as db:
             staff = db.get(AdminUser, ids["cedar"])
-            assert staff is not None and staff.active
+            assert staff is not None and staff.active and staff.session_generation == 1

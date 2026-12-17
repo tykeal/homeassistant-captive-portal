@@ -3,6 +3,7 @@
 """Verify credential rotation, audit, and durable session generation fencing."""
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
@@ -17,6 +18,7 @@ from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.models.audit_log import AuditLog
 from captive_portal.security import password_hashing, session_middleware
 from captive_portal.security.password_hashing import hash_password
+from captive_portal.security.session_middleware import apply_runtime_session_config
 from tests.integration.admin_account_harness import STAFF_FIXTURE, account_listener, staff_client
 from tests.integration.omada_reload_harness import listeners
 
@@ -26,7 +28,15 @@ _NEW_PASSWORD = "suede mountain cabinet"
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("change", "expected"), [("role", 409), ("hash", 409), ("status", 401), ("logout", 401)]
+    ("change", "expected"),
+    [
+        ("role", 409),
+        ("hash", 409),
+        ("status", 401),
+        ("logout", 401),
+        ("expiry", 401),
+        ("refresh", 401),
+    ],
 )
 async def test_rotation_rechecks_verified_snapshot(
     tmp_path: Path, change: str, expected: int, monkeypatch: pytest.MonkeyPatch
@@ -40,6 +50,17 @@ async def test_rotation_rechecks_verified_snapshot(
         staff_client(admin, "willow") as client,
     ):
         state = admin.app.state
+        now = datetime.now(UTC)
+
+        class Clock:
+            """Keep expiry checks deterministic while verification is paused."""
+
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:
+                """Return the test-controlled time."""
+                return now.astimezone(tz)
+
+        monkeypatch.setattr(session_middleware, "datetime", Clock)
         loop = asyncio.get_running_loop()
         verified = asyncio.Event()
         resume = Event()
@@ -63,6 +84,11 @@ async def test_rotation_rechecks_verified_snapshot(
             await asyncio.wait_for(verified.wait(), 3)
             if change == "logout":
                 assert await state.session_store.discard(client.cookies["session_id"])
+            elif change == "expiry":
+                now += timedelta(minutes=31)
+            elif change == "refresh":
+                now += timedelta(minutes=10)
+                await apply_runtime_session_config(state, 5, 8)
             else:
                 with Session(state.db_engine) as db:
                     row = db.get(AdminUser, ids["willow"])
@@ -181,6 +207,56 @@ async def test_failed_rotation_never_renews_idle_session(
         assert state.session_store.get(cookie).last_activity_utc == first_activity
         now += timedelta(minutes=1)
         assert (await client.get("/api/grants/")).status_code == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old", [None, "invalid unicode", "error"])
+async def test_rotation_sanitizes_credential_processing_errors(
+    tmp_path: Path,
+    old: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Keep distinct read and verification failure classes safe and state-preserving."""
+    async with (
+        account_listener(
+            tmp_path / "rotation-processing.sqlite", {"willow": AdminRole.AUDITOR}
+        ) as (admin, _),
+        staff_client(admin, "willow") as client,
+    ):
+        engine = admin.app.state.db_engine
+
+        def fail_read(_conn: Any, _cursor: Any, sql: str, *_args: Any) -> None:
+            """Fail credential snapshots without changing hash-free lookup behavior."""
+            if "FROM adminuser" in sql and "password_hash" in sql:
+                raise OperationalError(
+                    "private query", {"bound": "synthetic-diagnostic"}, Exception()
+                )
+
+        def fail_verify(_candidate: str, _hash: str) -> bool:
+            """Return no credential result for an unexpected worker-side error."""
+            raise ValueError("synthetic-diagnostic")
+
+        if old is None:
+            event.listen(engine, "before_cursor_execute", fail_read)
+        elif old == "error":
+            monkeypatch.setattr(password_hashing, "verify_password", fail_verify)
+        try:
+            candidate = "\ud800" if old == "invalid unicode" else STAFF_FIXTURE
+            reply = await client.post(
+                _ROTATE,
+                headers={"Content-Type": "application/json"},
+                # The JSON encoder preserves the synthetic invalid code point as an escape.
+                content=json.dumps({"current_password": candidate, "new_password": _NEW_PASSWORD}),
+            )
+        finally:
+            if old is None:
+                event.remove(engine, "before_cursor_execute", fail_read)
+        assert reply.status_code == (422 if old == "invalid unicode" else 503)
+        assert (
+            "synthetic-diagnostic" not in reply.text and "synthetic-diagnostic" not in caplog.text
+        )
+        assert (await client.get("/api/grants/")).status_code == 200
 
 
 @pytest.mark.asyncio

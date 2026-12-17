@@ -7,8 +7,10 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from starlette.requests import Request
 
 from captive_portal.models.admin_user import AdminRole
+from captive_portal.security import password_hashing
 from tests.integration.admin_account_harness import STAFF_FIXTURE, account_listener, staff_client
 
 PASSWORD_API = "/api/admin/auth/password"
@@ -65,7 +67,9 @@ async def test_rotation_contract_checks_session_csrf_and_exact_fields(tmp_path: 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("root", ["", "/api/hassio_ingress/disposable"])
-async def test_rotation_credential_body_limit(tmp_path: Path, root: str) -> None:
+async def test_rotation_credential_body_limit(
+    tmp_path: Path, root: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Apply the inclusive credential limit before decoding under either listener path."""
     data = {"current_password": STAFF_FIXTURE, "new_password": NEW_PASSWORD}
     body = json.dumps(data).encode().ljust(1_048_576)
@@ -84,10 +88,30 @@ async def test_rotation_credential_body_limit(tmp_path: Path, root: str) -> None
     ):
         address = f"{root}{PASSWORD_API}"
         headers = {"Content-Type": "application/json"}
+        parsed = verified = 0
+        parse_json = Request.json
+        verify_password = password_hashing.verify_password
+
+        async def count_json(request: Request) -> object:
+            """Record decoder admission without inspecting credential values."""
+            nonlocal parsed
+            parsed += 1
+            return await parse_json(request)
+
+        def count_verify(candidate: str, stored_hash: str) -> bool:
+            """Record verification admission without retaining credentials."""
+            nonlocal verified
+            verified += 1
+            return verify_password(candidate, stored_hash)
+
+        monkeypatch.setattr(Request, "json", count_json)
+        monkeypatch.setattr(password_hashing, "verify_password", count_verify)
         declared = await client.post(address, headers={**headers, "Content-Length": "1048577"})
         streamed = await client.post(address, headers=headers, content=oversized())
+        assert (parsed, verified) == (0, 0)
         malformed = await client.post(address, headers=headers, content=b'{"new_password":"private')
         exact = await client.post(address, headers=headers, content=body)
+        assert (parsed, verified) == (2, 1)
         assert [response.status_code for response in (declared, streamed, malformed, exact)] == [
             413,
             413,
