@@ -145,8 +145,9 @@ making competing changes and inspect the resulting audit records.
 - **FR-002**: The Accounts interface MUST use the existing account API.
   Listing, creation, updates, and deletion MUST be authorized server-side:
   only an active signed-in user whose current role is `admin` is allowed.
-  All signed-in mutations, including self-service password change, MUST
-  enforce existing cross-site request protections.
+  Account creation, updates, deletion, and self-service password change
+  MUST enforce existing cross-site request protections. This requirement
+  does not change unrelated operations or existing logout behavior.
 - **FR-003**: Account creation MUST require unique username and email, an
   initial password meeting FR-006, and an explicit assignment of one of
   `viewer`, `auditor`, `operator`, or `admin`. Edits MUST validate submitted

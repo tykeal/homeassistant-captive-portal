@@ -44,13 +44,25 @@ eligible, reject rather than retrying stale authorization. Requests begun
 after a committed revocation cannot authorize; do not promise to undo
 already authorized, unrelated operations in flight.
 
-Serialize the short final DB operation plus store publication/purge locally
-so a finalized login cannot insert an old-generation entry after local
-cleanup. Use the durable generation check even if a different store or a
-cancelled request missed cleanup. Keep store checks and modifications
-thread-safe if called from worker threads, without holding store locks while
-waiting for SQLite or Argon2. If a cookie was deleted during the off-loop
-read, do not republish request identity. Await the finalizer through
+When both locks are needed, acquire the SQLite writer (`BEGIN IMMEDIATE`)
+first, then the local session finalization gate. Never wait for writer
+admission, Argon2, or worker admission while holding the gate. Use the gate
+for the final live membership and expiry check immediately before account
+mutation commit, holding it through commit and any store publication/purge.
+Both logout handlers delete under that same gate. After persisting timeout
+settings, runtime refresh uses the gate to apply the settings and clean up
+sessions atomically; it does not acquire a DB lock under the gate.
+
+If logout has deleted the session, refreshed settings have expired it, or
+the clock is at or past expiry at the final check, deny without committing
+the mutation. If the final check admits the commit first, concurrent logout
+or timeout refresh applies after finalization and cannot undo the commit;
+clock expiry after that check denies subsequent access. Rotation does not
+refresh idle activity at request admission or on any rejection.
+
+Use the durable generation check even if a different store or a cancelled
+request missed cleanup. If a cookie was deleted during the off-loop read,
+do not republish request identity. Await the finalizer through
 cancellation; avoid retaining an unreturned login session where cancellation
 is observed, and reap expired entries with the existing store cleanup.
 Password change and self-deactivation clear the initiating session/CSRF
@@ -80,10 +92,13 @@ cookies after commit; demotion alone does not.
 
 Use the existing startup migration transaction. Add the generation column
 idempotently; keep IDs, `version`, hashes, roles, active state and history.
-Scrub historical `admin.login` records whose target was a live session:
-clear the token-bearing target ID, retain actor/time/outcome, and do not
-reassign old events by username. This is safe across restarts and does not
-extend audit retention. Sessions already end on process restart; no new
+Clear token-bearing target IDs on historical `admin.login` session rows.
+On legacy failed sign-ins, replace the unverified submitted actor with the
+fixed `unknown` marker even if it matches an account. Preserve verified
+actors on successful rows and preserve timestamps and outcomes on both.
+Do not reassign events by username or touch unrelated audit actions.
+Cleanup is idempotent and does not extend audit retention. Sessions already
+end on process restart; no new
 session table backfill. Verify old schema, repeat startup, existing legacy
 credentials and history, unknown login history, no-admin existing databases,
 and future account recreation.

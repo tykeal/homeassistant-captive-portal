@@ -17,10 +17,14 @@ whole-value blocklist and contextual matching. Apply no new-password length
 or blocklist rule to sign-in/current-password verification. Use the existing
 Argon2id parameters and UTF-8 handling, with a shared admin-worker limiter
 (two concurrent Argon2 calls per process, a finite admission queue and
-timeout, generic busy response) covering verification and hashing. Admit
-credential requests before body buffering where possible; preserve existing
-transport limits for legacy verification. Do not retain secrets in limiter
-or rate-limit state.
+wait deadline, generic busy response when full or timed out) covering
+verification and hashing. Enforce a finite credential-body byte limit
+before JSON parsing or unbounded buffering on both ingress and standalone:
+reject an oversized declared length early and count received bytes even
+without a reliable length. Document the byte limit, queue capacity and wait
+deadline; keep legacy credentials within supported transport limits
+verifiable exactly, with no new-password policy or truncation. Do not retain
+secrets in limiter or rate-limit state.
 
 **Rationale**: The existing `security/password_hashing.py` accepts raw
 strings and uses 64 MiB per invocation. Limiting new inputs and hash
@@ -94,8 +98,9 @@ resource use. Persistent lockouts add operator recovery and state.
 **Decision**: At the admin middleware boundary, resolve a current active
 principal using a short, off-loop read from the admin listener's own engine,
 for an unexpired store hit only. Verify UUID and persisted session generation
-before publishing request state or renewing activity. Use two guards: active
-staff and current `admin` role. Capture the authorization revision for
+before publishing request state or renewing activity; do not renew on
+rotation requests. Use two guards: active staff and current `admin` role.
+Capture the authorization revision for
 account mutations and recheck it under the writer lock. Update the session
 generation on rotation and deactivation; role-only edits change current
 permission without ending the active session. Account removal invalidates by
@@ -130,9 +135,12 @@ Record denied operations with allowlisted fields and fixed reason codes,
 without an account change. If a failed write already aborted the transaction,
 append any denial separately, without retrying the mutation blindly.
 Return a generic unavailable error on writer/audit failure. Use the app's
-short local finalization gate for login publication and eager session
-cleanup, never for hashing. The committed generation/missing row remains
-the authority if cleanup is interrupted.
+short local finalization gate after acquiring the SQLite writer for final
+session eligibility, commit and publication/cleanup. Use the same gate
+for both logout handlers and runtime timeout refresh, as specified in the
+[session data model](data-model.md#live-session-sessionstore--sessiondata).
+The committed generation/missing row remains the authority if cleanup is
+interrupted.
 
 **Rationale**: `persistence/database.py` and existing writer repositories use
 this SQLite pattern. `AuditService.log()` presently commits via its repository;

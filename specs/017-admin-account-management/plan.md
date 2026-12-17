@@ -48,7 +48,7 @@ live session store in memory.
 | II. TDD | Pass: design only; test-first increments required. | Each increment starts with failing unit tests, adds applicable integration tests and maintains coverage. No manual checks before green CI. |
 | III. UX and compatibility | Pass: reuse existing UI, ingress and roles. | Versioned contract documents caller changes; UI retains CSP, root path, actionable feedback and current permissions. |
 | IV. Performance | Pass: no network dependency or guest change. | Indexed lookup, worker-thread I/O, bounded hashes and short transactions; measure existing baselines before implementation merge. |
-| V. Compliance | Pass: one docs-only change with signed/DCO commit and hooks. | SPDX for all artifacts; no spec, task, application or locked-dependency changes. Delivery still requires hooks, review and CI. |
+| V. Compliance | Pass: docs-only design with signed/DCO commits and hooks. | SPDX for all artifacts; no application or locked-dependency changes. Delivery still requires hooks, review and CI. |
 | VI. Phased development | Pass: independently testable checkpoints. | Increments below each require green CI and validation before the next. |
 
 No exceptions or unresolved product decisions. See [research](research.md),
@@ -59,7 +59,7 @@ and [validation guide](quickstart.md).
 
 ```text
 specs/017-admin-account-management/
-├── spec.md                     # Input; unchanged
+├── spec.md                     # Feature requirements
 ├── plan.md
 ├── research.md
 ├── data-model.md
@@ -100,12 +100,16 @@ rewrite. Keep the unused persistent `AdminSession` table out of runtime auth.
    first. Deliver the direct operation and ingress-compatible password page.
 3. **Accounts UI (FR-001–FR-003, FR-007–FR-008, FR-010).** Test navigation,
    client validation, confirmation and ingress paths. Deliver Accounts
-   against the API from the first checkpoint. Finish with full automated
-   regression, then manual ingress and timed operator scenarios.
+   against the API from the first checkpoint. Include US3 upgrade,
+   writer/session and audit verification (T031–T033) in the Accounts
+   checkpoint. Finish with full automated regression and green CI on the
+   measured revision before manual performance or operator scenarios.
 
-Each checkpoint includes applicable contract tests and green CI. This plan
-stops before task generation or code. Before release, update generated
-OpenAPI/user documentation, bootstrap examples and release notes for the
+Each checkpoint includes applicable contract tests and green CI. The
+[validation guide](quickstart.md) defines the same workload for baseline
+and final performance runs, gated on green CI before manual work. Before
+release, update generated OpenAPI/user documentation, bootstrap examples
+and release notes for the
 explicit role, edit shape, stricter creation policy and new revocation rules.
 
 ## Complexity Tracking
