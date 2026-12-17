@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from captive_portal.controllers.tp_omada.authorization_reply import (
     OmadaAuthorizationTransportError,
     OmadaAuthorizationUnconfirmed,
+    before_authorization_post,
 )
 from captive_portal.controllers.tp_omada.base_client import (
     OmadaAuthenticationError,
@@ -73,6 +74,11 @@ class CaptiveRequest:
         self.params = params
         self.snapshot: CheckedRuntime | None = None
         self.revoke_target: CaptiveRevokeTarget | None = None
+        self.post_started = False
+
+    def _record_post(self) -> None:
+        """Only on-wire authorization can require ambiguous-outcome cleanup."""
+        self.post_started = True
 
     def has_local_runtime(self) -> bool:
         """Allow stable eligibility errors before showing unavailable settings."""
@@ -198,7 +204,7 @@ class CaptiveRequest:
                         service.release,
                         grant.id,
                         acknowledged=acknowledged,
-                        interrupted=interrupted,
+                        interrupted=interrupted and self.post_started,
                     )
                 except (SQLAlchemyError, TimeoutError) as exc:
                     logger.warning(
@@ -224,6 +230,7 @@ class CaptiveRequest:
             raise CaptiveRequestError("captive_lease_expired", _RETRY, 503)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + min(remaining, CONTROLLER_TIMEOUT_SECONDS)
+        marker = before_authorization_post.set(self._record_post)
         try:
             async with asyncio.timeout_at(deadline) as budget:
                 controller_id = await confirmed_controller_id(adapter, grant)
@@ -242,6 +249,8 @@ class CaptiveRequest:
             raise CaptiveRequestError("omada_unconfirmed") from exc
         except OmadaClientError as exc:
             raise CaptiveRequestError("omada_refused") from exc
+        finally:
+            before_authorization_post.reset(marker)
 
 
 def _reservation_error(error: Exception) -> CaptiveRequestError:

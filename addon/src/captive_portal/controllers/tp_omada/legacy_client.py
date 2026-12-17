@@ -190,12 +190,14 @@ class OmadaLegacyClient:
         from captive_portal.controllers.tp_omada.authorization_reply import (
             OmadaAuthorizationTransportError,
             decode_authorization_reply,
+            mark_authorization_post,
         )
 
         if self._client is None:
             raise OmadaClientError("Client not initialized")
         try:
             headers = {"Csrf-Token": self._csrf_token} if self._csrf_token else {}
+            mark_authorization_post()
             response = await self._client.post(
                 urljoin(self.base_url, endpoint), json=payload, headers=headers
             )

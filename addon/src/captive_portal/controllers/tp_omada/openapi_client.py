@@ -15,6 +15,7 @@ import httpx
 from captive_portal.controllers.tp_omada.authorization_reply import (
     OmadaAuthorizationTransportError,
     decode_authorization_reply,
+    mark_authorization_post,
 )
 from captive_portal.controllers.tp_omada.base_client import (
     OmadaAuthenticationError,
@@ -291,6 +292,7 @@ class OpenApiClient:
         async with self:
             try:
                 headers = await self.auth_headers()
+                mark_authorization_post()
                 response = await self._active_client().post(self._url(path), headers=headers)
             except httpx.RequestError as exc:
                 raise OmadaAuthorizationTransportError(

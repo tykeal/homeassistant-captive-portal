@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Strict, redacted interpretation of an Omada authorization response."""
 
+from collections.abc import Callable
+from contextvars import ContextVar
 from typing import Any
 
 import httpx
@@ -18,6 +20,18 @@ class OmadaAuthorizationUnconfirmed(OmadaClientError):
 
 class OmadaAuthorizationTransportError(OmadaClientError):
     """The transport failed while checking or dispatching authorization."""
+
+
+before_authorization_post: ContextVar[Callable[[], None] | None] = ContextVar(
+    "before_authorization_post", default=None
+)
+
+
+def mark_authorization_post() -> None:
+    """Notify the owning captive request immediately before the one-shot write."""
+    callback = before_authorization_post.get()
+    if callback is not None:
+        callback()
 
 
 def decode_authorization_reply(response: httpx.Response) -> dict[str, Any]:
@@ -54,7 +68,9 @@ def require_authorization(payload: dict[str, Any]) -> dict[str, Any]:
     for fields in (payload, result):
         if fields.get("authorized") is False:
             raise OmadaClientError("Controller refused authorization")
-        if "authorized" in fields and fields["authorized"] is not True:
+        if ("authorized" in fields and fields["authorized"] is not True) or (
+            "success" in fields and fields["success"] is not True
+        ):
             raise OmadaAuthorizationUnconfirmed("Controller did not confirm authorization")
     return result
 
@@ -74,10 +90,3 @@ def require_revocation(payload: dict[str, Any]) -> None:
             "authorized" in fields and fields["authorized"] is not False
         ):
             raise OmadaAuthorizationUnconfirmed("Controller did not confirm revocation")
-
-
-def require_legacy_revocation(payload: dict[str, Any]) -> None:
-    """Confirm a legacy short reauthorization rather than accepting a contradiction."""
-    result = require_authorization(payload)
-    if any("success" in fields and fields["success"] is not True for fields in (payload, result)):
-        raise OmadaAuthorizationUnconfirmed("Controller did not confirm revocation")

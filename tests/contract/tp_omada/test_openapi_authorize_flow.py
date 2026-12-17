@@ -90,6 +90,8 @@ async def test_openapi_authorize_posts_documented_path_without_body() -> None:
         {"errorCode": False},
         {"errorCode": 0, "result": {"authorized": False}},
         {"errorCode": 0, "result": {"authorized": "yes"}},
+        {"errorCode": 0, "success": False},
+        {"errorCode": 0, "result": {"success": False}},
         {"errorCode": 403},
         {"errorCode": 503},
         ["bad-shape"],

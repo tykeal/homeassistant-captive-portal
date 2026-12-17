@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import col, select
 
@@ -100,8 +100,6 @@ class AccessGrantRepository(BaseRepository[AccessGrant]):
         Returns:
             Number of grants with status pending or active.
         """
-        from sqlalchemy import func
-
         statement: Any = (
             select(func.count())
             .select_from(AccessGrant)
@@ -112,6 +110,23 @@ class AccessGrantRepository(BaseRepository[AccessGrant]):
             statement = statement.where(AccessGrant.id != exclude)
         result: int = self.session.exec(statement).one()
         return result
+
+    def voucher_reservation_state(self, code: str, mac: str, now: datetime) -> tuple[int, int]:
+        """Read capacity and same-device duplicates in a single indexed scan."""
+        duplicate = case(
+            (
+                col(AccessGrant.mac) == mac,
+                case((col(AccessGrant.reservation_deadline_utc).is_(None), 2), else_=1),
+            ),
+            else_=0,
+        )
+        statement = (
+            select(func.count(), func.coalesce(func.max(duplicate), 0))
+            .select_from(AccessGrant)
+            .where(col(AccessGrant.voucher_code) == code, _counted_grant(now))
+        )
+        counted, same_device = self.session.exec(statement).one()
+        return counted, same_device
 
     def count_active_by_voucher_codes(self, codes: list[str]) -> dict[str, int]:
         """Batch-count active or pending grants per voucher code.
@@ -124,8 +139,6 @@ class AccessGrantRepository(BaseRepository[AccessGrant]):
         """
         if not codes:
             return {}
-
-        from sqlalchemy import func
 
         statement: Any = (
             select(AccessGrant.voucher_code, func.count())

@@ -82,3 +82,36 @@ def test_expired_worker_cannot_remove_the_restarted_workers_device_fence(tmp_pat
     finally:
         first.dispose()
         second.dispose()
+
+
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_failing_batch_does_not_starve_later_jobs(tmp_path: Path, timed_out: bool) -> None:
+    """Keep fences but rotate 50 older failures behind the next healthy device."""
+    engine = create_listener_engine(f"sqlite:///{tmp_path / 'retry-order.sqlite'}")
+    now = datetime.now(UTC)
+    old = [
+        CaptiveRevokeJob(
+            id=uuid4(), mac=f"AA:BB:CC:DD:EE:{index:02X}", target_json="{}", due_utc=now
+        )
+        for index in range(50)
+    ]
+    later = now + timedelta(seconds=1)
+    healthy = CaptiveRevokeJob(id=uuid4(), mac=_MAC, target_json="{}", due_utc=later)
+    try:
+        init_db(engine)
+        with Session(engine, expire_on_commit=False) as session:
+            session.add_all([*old, healthy])
+            session.commit()
+        assert set(due_job_ids(engine, later)) == {job.id for job in old}
+        later += timedelta(seconds=1)
+        for job in old:
+            claim = claim_job(engine, job.id, later)
+            assert claim is not None
+            if not timed_out:
+                assert finish_job(engine, claim, confirmed=False, now=later) == 0
+        due = later + timedelta(seconds=21)
+        assert due_job_ids(engine, due)[0] == healthy.id
+        with Session(engine) as session:
+            assert has_revocation_fence(session, old[0].mac)
+    finally:
+        engine.dispose()

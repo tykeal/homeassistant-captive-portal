@@ -60,17 +60,26 @@ def _check_revision(
     session: Session, revision: int, generation: str | None, now: datetime
 ) -> OmadaConfig:
     """Verify admission against the committed settings under the writer lock."""
-    config = session.get(OmadaConfig, 1)
-    if config is None or config.settings_revision != revision or config.intent != "enabled":
-        raise StaleAdmission
-    if generation is not None:
-        report = session.get(OmadaGuestStatus, 1)
-        if (
-            report is None
-            or report.runtime_generation != generation
-            or guest_display_state(config, report, now) not in {"applied", "confirmed"}
-        ):
+    settings = (
+        col(OmadaConfig.id) == 1,
+        col(OmadaConfig.settings_revision) == revision,
+        col(OmadaConfig.intent) == "enabled",
+    )
+    if generation is None:
+        config = session.exec(select(OmadaConfig).where(*settings)).first()
+        if config is None:
             raise StaleAdmission
+        return config
+    checked = session.exec(
+        select(OmadaConfig, OmadaGuestStatus)
+        .join(OmadaGuestStatus, col(OmadaConfig.id) == col(OmadaGuestStatus.id))
+        .where(*settings, col(OmadaGuestStatus.runtime_generation) == generation)
+    ).first()
+    if checked is None:
+        raise StaleAdmission
+    config, report = checked
+    if guest_display_state(config, report, now) not in {"applied", "confirmed"}:
+        raise StaleAdmission
     return config
 
 
@@ -88,13 +97,12 @@ def _available_slot(
     repository: AccessGrantRepository, voucher: Voucher, mac: str, now: datetime
 ) -> None:
     """Distinguish a real duplicate or device limit from a temporary lease."""
-    grants = repository.find_pending_or_active_by_mac(mac, now=now)
-    for grant in grants:
-        if grant.voucher_code == voucher.code:
-            if grant.reservation_deadline_utc is not None:
-                raise LeaseBusy
-            raise VoucherRedemptionError("Your device is already authorized with this code.")
-    if repository.count_active_by_voucher_code(voucher.code, now=now) >= voucher.max_devices:
+    counted, duplicate = repository.voucher_reservation_state(voucher.code, mac, now)
+    if duplicate == 2:
+        raise VoucherRedemptionError("Your device is already authorized with this code.")
+    if duplicate == 1:
+        raise LeaseBusy
+    if counted >= voucher.max_devices:
         if (
             repository.count_active_by_voucher_code(voucher.code, now=now, include_leases=False)
             >= voucher.max_devices

@@ -93,6 +93,8 @@ def claim_job(engine: Engine, job_id: UUID, now: datetime) -> CaptiveRevokeJob |
             return None
         job.claim = uuid4()
         job.claim_until = now + _OWNER_LIFETIME
+        # A timed-out or interrupted owner rejoins behind already-due work.
+        job.due_utc = job.claim_until
         session.commit()
         return job
 
@@ -151,7 +153,8 @@ def finish_job(
             else:
                 session.delete(job)
         else:
-            # Keep the admission fence while allowing the next pass to retry.
+            # Keep the admission fence but let older due work through first.
             job.claim_until = None
+            job.due_utc = now
         session.commit()
         return expired

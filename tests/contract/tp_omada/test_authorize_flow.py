@@ -183,6 +183,8 @@ async def test_omada_authorize_idempotent() -> None:
         ({"errorCode": 0, "result": {"authorized": True}}, True),
         ({"errorCode": 0, "result": {"authorized": False}}, False),
         ({"errorCode": 0, "result": {"authorized": "true"}}, False),
+        ({"errorCode": 0, "success": False}, False),
+        ({"errorCode": 0, "result": {"success": False}}, False),
         ({"errorCode": False}, False),
         ({"errorCode": 4001}, False),
         ({"errorCode": 401}, False),

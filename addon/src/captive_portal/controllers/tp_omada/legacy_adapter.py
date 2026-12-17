@@ -6,10 +6,7 @@ import math
 from datetime import UTC, datetime
 from typing import Any
 
-from captive_portal.controllers.tp_omada.authorization_reply import (
-    require_authorization,
-    require_legacy_revocation,
-)
+from captive_portal.controllers.tp_omada.authorization_reply import require_authorization
 from captive_portal.controllers.tp_omada.legacy_client import (
     OmadaLegacyClient,
 )
@@ -231,7 +228,7 @@ class OmadaLegacyAdapter:
             endpoint, payload, authorize=require_confirmation
         )
         if require_confirmation:
-            require_legacy_revocation(reply)
+            require_authorization(reply)
         return {"success": True, "mac": mac}
 
     async def update(

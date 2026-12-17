@@ -4,6 +4,7 @@
 
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -28,6 +29,24 @@ from captive_portal.services.captive_revoke_target import CaptiveRevokeTarget
 from captive_portal.utils.network_utils import validate_mac_address
 
 logger = logging.getLogger("captive_portal.grant_expiry")
+
+
+async def run_revocation_db[**P, T](
+    call: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
+) -> T:
+    """Keep the caller responsible for the worker until its DB connection is returned."""
+    task = asyncio.create_task(asyncio.to_thread(call, *args, **kwargs))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.wait((task,))
+            except asyncio.CancelledError:
+                continue
+        if not task.cancelled():
+            task.exception()
+        raise
 
 
 async def _revoke(job: CaptiveRevokeJob) -> bool:
@@ -55,7 +74,7 @@ async def _revoke(job: CaptiveRevokeJob) -> bool:
 async def reconcile_captive_revocations(engine: Engine) -> int:
     """Retry due work without keeping a SQLite transaction open during network I/O."""
     expired = 0
-    for job_id in due_job_ids(engine, datetime.now(UTC)):
+    for job_id in await run_revocation_db(due_job_ids, engine, datetime.now(UTC)):
         _, count = await try_captive_revocation(engine, job_id)
         expired += count
     return expired
@@ -63,7 +82,7 @@ async def reconcile_captive_revocations(engine: Engine) -> int:
 
 async def try_captive_revocation(engine: Engine, job_id: UUID) -> tuple[bool, int]:
     """Run one fenced job and return its confirmed outcome and expired grant count."""
-    job = claim_job(engine, job_id, datetime.now(UTC))
+    job = await run_revocation_db(claim_job, engine, job_id, datetime.now(UTC))
     if job is None:
         return False, 0
     try:
@@ -74,23 +93,24 @@ async def try_captive_revocation(engine: Engine, job_id: UUID) -> tuple[bool, in
     except (OmadaClientError, ValueError, OSError, InvalidToken) as exc:
         logger.warning("Captive cleanup revoke did not complete (%s)", type(exc).__name__)
         confirmed = False
-    expired = finish_job(engine, job, confirmed=confirmed, now=datetime.now(UTC))
+    expired = await run_revocation_db(
+        finish_job, engine, job, confirmed=confirmed, now=datetime.now(UTC)
+    )
     return confirmed and expired is not None, expired or 0
 
 
 async def revoke_retained_grant(engine: Engine, grant_id: UUID) -> tuple[bool | None, int]:
     """Revoke pinned access; use the pre-disable snapshot for grants without a pin."""
     now = datetime.now(UTC)
-    status = request_revocation(engine, grant_id, now)
+    status = await run_revocation_db(request_revocation, engine, grant_id, now)
     if status == "missing":
-        config = read_disabled_expiry_settings(engine)
+        config = await run_revocation_db(read_disabled_expiry_settings, engine)
         if config is None:
             return None, 0
         runtime = await omada_config.build_omada_config(config, logger)
         if runtime is None:
             return False, 0
-        with Session(engine) as session:
-            grant = session.get(AccessGrant, grant_id)
+        grant = await run_revocation_db(_load_grant, engine, grant_id)
         if grant is None:
             return False, 0
         try:
@@ -117,9 +137,17 @@ async def revoke_retained_grant(engine: Engine, grant_id: UUID) -> tuple[bool | 
             due_utc=now,
             expiry=True,
         )
-        status = request_revocation(engine, grant.id, now, fallback=fallback)
+        status = await run_revocation_db(
+            request_revocation, engine, grant.id, now, fallback=fallback
+        )
         if status == "missing":
             return False, 0
     if status == "confirmed":
         return True, 0
     return await try_captive_revocation(engine, grant_id)
+
+
+def _load_grant(engine: Engine, grant_id: UUID) -> AccessGrant | None:
+    """Return a detached snapshot without sharing the request session across threads."""
+    with Session(engine) as session:
+        return session.get(AccessGrant, grant_id)

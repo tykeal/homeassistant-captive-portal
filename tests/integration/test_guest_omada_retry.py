@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import Event
 from typing import Any
 
+import httpx
 import pytest
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
@@ -22,8 +23,12 @@ from captive_portal.controllers.tp_omada.authorization_reply import (
     OmadaAuthorizationTransportError,
     OmadaAuthorizationUnconfirmed,
 )
-from captive_portal.controllers.tp_omada.base_client import OmadaClientError
+from captive_portal.controllers.tp_omada.base_client import (
+    OmadaAuthenticationError,
+    OmadaClientError,
+)
 from captive_portal.controllers.tp_omada.legacy_adapter import OmadaLegacyAdapter
+from captive_portal.controllers.tp_omada.legacy_client import OmadaClient
 from captive_portal.controllers.tp_omada.openapi_adapter import (
     OmadaOpenApiAdapter,
     OpenApiSiteCache,
@@ -278,6 +283,44 @@ async def test_unconfirmed_write_does_not_consume_and_same_device_can_retry(
                 assert voucher.redeemed_count == 1 and voucher.status == VoucherStatus.ACTIVE
         _, report = read_settings(engine)
         assert report is not None and report.access_confirmed is not use_ingress
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("on_wire", [False, True])
+async def test_only_dispatched_failure_keeps_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on_wire: bool
+) -> None:
+    """Login failure never fences the device; a lost on-wire reply retains the journal."""
+    writes = 0
+
+    def controller(request: httpx.Request) -> httpx.Response:
+        """Lose the single authorization reply after dispatch."""
+        nonlocal writes
+        writes += 1
+        raise httpx.ReadTimeout("reply lost", request=request)
+
+    async def authenticate(client: OmadaClient) -> None:
+        """Represent either a denied login or usable transport with no real network."""
+        if not on_wire:
+            raise OmadaAuthenticationError("login failed")
+        assert client._client is not None
+        await client._client.aclose()
+        client._client = httpx.AsyncClient(transport=httpx.MockTransport(controller))
+
+    monkeypatch.setattr(OmadaClient, "_authenticate", authenticate)
+    monkeypatch.setattr(module, "build_checked_omada_config", _probe)
+    monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
+    async with listeners(tmp_path / "post-boundary.sqlite") as (ingress, guest):
+        engine = ingress.app.state.db_engine
+        with Session(engine) as session:
+            assert save_settings(session, _enable) is not None
+            _seed_codes(session, ("BOUNDARY1", "BOUNDARY2"))
+        await guest.app.state.captive_omada.poll()
+        assert await _submit_code(guest, "POST", "BOUNDARY1") == 502
+        _assert_unconsumed(engine, "BOUNDARY1")
+        with Session(engine) as session:
+            assert len(session.exec(select(CaptiveRevokeJob)).all()) == int(on_wire)
+    assert writes == int(on_wire)
 
 
 @pytest.mark.asyncio
