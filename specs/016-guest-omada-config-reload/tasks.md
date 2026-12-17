@@ -86,7 +86,7 @@ confirmation step through the real captive route.
 
 ### Green
 
-- [ ] T020 [US2] Implement the confirmation CAS and freshness-safe report update in `addon/src/captive_portal/persistence/omada_reload_repository.py`; make it callable inside the grant transaction, preserving confirmation only for unchanged fresh tokens and never renewing freshness from authorization.
+- [X] T020 [US2] Implement the confirmation CAS and freshness-safe report update in `addon/src/captive_portal/persistence/omada_reload_repository.py`; make it callable inside the grant transaction, preserving confirmation only for unchanged fresh tokens and never renewing freshness from authorization.
 - [ ] T021 [US2] Extend `addon/src/captive_portal/services/guest_omada_monitor.py` with bounded rechecks while healthy, immediate local systemic invalidation even if SQLite is down, and recovery with a new token. Compare the expected revision/token and freshness before using late check results; renew unchanged healthy evidence without replacing the request runtime.
 - [ ] T022 [US2] Update `get_omada_settings`, `update_omada_settings` and `_rebuild_runtime_after_save` in `addon/src/captive_portal/api/routes/omada_settings_ui.py`, `rebuild_runtime_after_save` in `addon/src/captive_portal/api/routes/omada_settings_helpers.py`, and `addon/src/captive_portal/web/templates/admin/omada_settings.html`: render the contract's separate admin test and guest states from a fresh coherent read, discard stale admin probe results/mutations, cap Pending independently of the worker and fail closed on invalid evidence. Describe confirmation as an observed authorization, not a guarantee.
 
