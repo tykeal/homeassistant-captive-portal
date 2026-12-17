@@ -10,6 +10,7 @@ from sqlmodel import Session
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
 from captive_portal.persistence.captive_revoke_repository import has_revocation_fence
+from captive_portal.persistence.database import run_db_work
 from captive_portal.persistence.repositories import AccessGrantRepository
 from captive_portal.utils.time_utils import ceil_to_minute
 
@@ -127,6 +128,12 @@ class GrantService:
         if current_time is None:
             current_time = datetime.now(UTC)
 
+        return await run_db_work(self._extend, grant_id, additional_minutes, current_time)
+
+    def _extend(
+        self, grant_id: UUID, additional_minutes: int, current_time: datetime
+    ) -> AccessGrant:
+        """Check eligibility and persist the extension in the worker thread."""
         # Serialize eligibility and extension with the device revoke claimant.
         self.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
         grant = self.session.get(AccessGrant, grant_id, populate_existing=True)
@@ -159,6 +166,7 @@ class GrantService:
             grant.status = GrantStatus.ACTIVE
 
         self.grant_repo.commit()
+        self.session.refresh(grant)
         return grant
 
     async def revoke(
@@ -182,6 +190,10 @@ class GrantService:
         if current_time is None:
             current_time = datetime.now(UTC)
 
+        return await run_db_work(self._revoke, grant_id, current_time)
+
+    def _revoke(self, grant_id: UUID, current_time: datetime) -> AccessGrant:
+        """Persist the local revoke and make its pinned job due in one transaction."""
         self.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
         grant = self.session.get(AccessGrant, grant_id, populate_existing=True)
         if not grant:
@@ -191,6 +203,7 @@ class GrantService:
         # Idempotent - revoke already-revoked grant is no-op
         if grant.status == GrantStatus.REVOKED:
             self.session.rollback()
+            self.session.refresh(grant)
             return grant
         if grant.reservation_deadline_utc is not None:
             self.session.rollback()
@@ -205,4 +218,5 @@ class GrantService:
             job.due_utc = min(current_time, job.due_utc.replace(tzinfo=UTC))
 
         self.grant_repo.commit()
+        self.session.refresh(grant)
         return grant

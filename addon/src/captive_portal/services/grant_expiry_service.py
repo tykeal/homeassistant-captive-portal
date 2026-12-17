@@ -24,11 +24,11 @@ from captive_portal.controllers.tp_omada.base_client import (
 from captive_portal.controllers.tp_omada.dependencies import build_omada_adapter
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
+from captive_portal.persistence.database import run_db_work
 from captive_portal.persistence.omada_reload_repository import read_disabled_expiry_settings
 from captive_portal.services.captive_revoke_service import (
     queue_retained_expiries,
     reconcile_captive_revocations,
-    run_revocation_db,
 )
 
 
@@ -97,13 +97,13 @@ class GrantExpiryService:
         Returns:
             Number of grants marked expired.
         """
-        due_grants = await run_revocation_db(self._load_due_grants)
+        due_grants = await run_db_work(self._load_due_grants)
         if not due_grants:
             return await reconcile_captive_revocations(self.engine)
         expired_ids: list[UUID] = []
         adapter = self._build_adapter()
         retained = (
-            await run_revocation_db(read_disabled_expiry_settings, self.engine)
+            await run_db_work(read_disabled_expiry_settings, self.engine)
             if adapter is None
             else None
         )
@@ -114,7 +114,7 @@ class GrantExpiryService:
         for grant in due_grants:
             if await self._revoke_due_grant(grant, adapter):
                 expired_ids.append(grant.id)
-        return pinned_expired + await run_revocation_db(self._mark_grants_expired, expired_ids)
+        return pinned_expired + await run_db_work(self._mark_grants_expired, expired_ids)
 
     def _load_due_grants(self) -> list[_DueGrant]:
         """Load due active grant revocation fields in a short DB session."""

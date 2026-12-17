@@ -4,7 +4,6 @@
 
 import asyncio
 import logging
-from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -25,30 +24,13 @@ from captive_portal.persistence.captive_revoke_repository import (
     finish_job,
     request_revocation,
 )
+from captive_portal.persistence.database import run_db_work
 from captive_portal.persistence.omada_reload_repository import read_disabled_expiry_settings
 from captive_portal.services.captive_revoke_target import CaptiveRevokeTarget
 from captive_portal.utils.network_utils import validate_mac_address
 
 logger = logging.getLogger("captive_portal.grant_expiry")
 _MAX_PARALLEL_REVOKES = 8
-
-
-async def run_revocation_db[**P, T](
-    call: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
-) -> T:
-    """Keep the caller responsible for the worker until its DB connection is returned."""
-    task = asyncio.create_task(asyncio.to_thread(call, *args, **kwargs))
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        while not task.done():
-            try:
-                await asyncio.wait((task,))
-            except asyncio.CancelledError:
-                continue
-        if not task.cancelled():
-            task.exception()
-        raise
 
 
 async def _revoke(job: CaptiveRevokeJob) -> bool:
@@ -75,9 +57,7 @@ async def _revoke(job: CaptiveRevokeJob) -> bool:
 
 async def reconcile_captive_revocations(engine: Engine) -> int:
     """Run one bounded wave; one slow backend must not serialize the entire queue."""
-    jobs = await run_revocation_db(
-        due_job_ids, engine, datetime.now(UTC), limit=_MAX_PARALLEL_REVOKES
-    )
+    jobs = await run_db_work(due_job_ids, engine, datetime.now(UTC), limit=_MAX_PARALLEL_REVOKES)
     async with asyncio.TaskGroup() as wave:
         tasks = [wave.create_task(try_captive_revocation(engine, job_id)) for job_id in jobs]
     return sum(task.result()[1] for task in tasks)
@@ -85,7 +65,7 @@ async def reconcile_captive_revocations(engine: Engine) -> int:
 
 async def try_captive_revocation(engine: Engine, job_id: UUID) -> tuple[bool, int]:
     """Run one fenced job and return its confirmed outcome and expired grant count."""
-    job = await run_revocation_db(claim_job, engine, job_id, datetime.now(UTC))
+    job = await run_db_work(claim_job, engine, job_id, datetime.now(UTC))
     if job is None:
         return False, 0
     try:
@@ -96,32 +76,28 @@ async def try_captive_revocation(engine: Engine, job_id: UUID) -> tuple[bool, in
     except (OmadaClientError, ValueError, OSError, InvalidToken) as exc:
         logger.warning("Captive cleanup revoke did not complete (%s)", type(exc).__name__)
         confirmed = False
-    expired = await run_revocation_db(
-        finish_job, engine, job, confirmed=confirmed, now=datetime.now(UTC)
-    )
+    expired = await run_db_work(finish_job, engine, job, confirmed=confirmed, now=datetime.now(UTC))
     return confirmed and expired is not None, expired or 0
 
 
 async def revoke_retained_grant(engine: Engine, grant_id: UUID) -> tuple[bool | None, int]:
     """Revoke pinned access; use the pre-disable snapshot for grants without a pin."""
     now = datetime.now(UTC)
-    status = await run_revocation_db(request_revocation, engine, grant_id, now)
+    status = await run_db_work(request_revocation, engine, grant_id, now)
     if status == "missing":
-        config = await run_revocation_db(read_disabled_expiry_settings, engine)
+        config = await run_db_work(read_disabled_expiry_settings, engine)
         if config is None:
             return None, 0
         target = await _retained_target(config)
         if target is None:
             return False, 0
-        grant = await run_revocation_db(_load_grant, engine, grant_id)
+        grant = await run_db_work(_load_grant, engine, grant_id)
         if grant is None:
             return False, 0
         fallback = _fallback_job(grant, target, now)
         if fallback is None:
             return False, 0
-        status = await run_revocation_db(
-            request_revocation, engine, grant.id, now, fallback=fallback
-        )
+        status = await run_db_work(request_revocation, engine, grant.id, now, fallback=fallback)
         if status == "missing":
             return False, 0
     if status == "confirmed":
@@ -134,7 +110,7 @@ async def queue_retained_expiries(engine: Engine, config: OmadaConfig, ids: list
     target = await _retained_target(config)
     if target is not None:
         batch = ids[:_MAX_PARALLEL_REVOKES]
-        await run_revocation_db(_enqueue_expiries, engine, target, batch, datetime.now(UTC))
+        await run_db_work(_enqueue_expiries, engine, target, batch, datetime.now(UTC))
 
 
 async def _retained_target(config: OmadaConfig) -> CaptiveRevokeTarget | None:

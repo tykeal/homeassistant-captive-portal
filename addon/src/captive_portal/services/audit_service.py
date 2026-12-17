@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlmodel import Session
 
 from captive_portal.models.audit_log import AuditLog
+from captive_portal.persistence.database import run_db_work
 from captive_portal.persistence.repositories import AuditLogRepository
 
 
@@ -38,6 +39,8 @@ class AuditService:
         target_type: str | None = None,
         target_id: str | None = None,
         meta: dict[str, Any] | None = None,
+        *,
+        offload: bool = False,
     ) -> AuditLog:
         """Create audit log entry.
 
@@ -49,6 +52,7 @@ class AuditService:
             target_type: Optional target entity type (e.g., 'voucher', 'grant')
             target_id: Optional target entity ID (UUID or code)
             meta: Optional JSON metadata (e.g., reason, IP, error details)
+            offload: Wait for persistence without blocking the caller's event loop
 
         Returns:
             Created audit log entry (immutable)
@@ -63,6 +67,12 @@ class AuditService:
             meta=meta or {},
         )
 
+        if offload:
+            return await run_db_work(self._persist, entry)
+        return self._persist(entry)
+
+    def _persist(self, entry: AuditLog) -> AuditLog:
+        """Persist the constructed audit record using the caller's session."""
         self.audit_repo.add(entry)
         self.audit_repo.commit()
         return entry
@@ -251,4 +261,5 @@ class AuditService:
             target_type=target_type,
             target_id=target_id,
             meta=metadata,
+            offload=True,
         )

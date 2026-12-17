@@ -17,8 +17,8 @@ from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConf
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
 from captive_portal.models.omada_config import OmadaConfig
+from captive_portal.persistence.database import run_db_work
 from captive_portal.services import captive_revoke_service
-from captive_portal.services.captive_revoke_service import run_revocation_db
 
 
 @pytest.mark.asyncio
@@ -35,7 +35,7 @@ async def test_cancellation_drains_revocation_worker_before_returning() -> None:
         assert release.wait(5)
         finished.set()
 
-    task = asyncio.create_task(run_revocation_db(blocked_write))
+    task = asyncio.create_task(run_db_work(blocked_write))
     try:
         await asyncio.wait_for(started.wait(), 2)
         task.cancel()

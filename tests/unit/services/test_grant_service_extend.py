@@ -2,15 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test grant extension logic (US2: Admin manages access grants)."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from threading import get_ident
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import event
 from sqlmodel import Session
 
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
+from captive_portal.models.audit_log import AuditLog
 from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
+from captive_portal.persistence.database import create_listener_engine, init_db
 from captive_portal.persistence.repositories import AccessGrantRepository
+from captive_portal.services.audit_service import AuditService
 from captive_portal.services.grant_service import (
     GrantOperationError,
     GrantService,
@@ -37,6 +44,61 @@ def _make_grant(
     session.commit()
     session.refresh(grant)
     return grant
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["extend", "revoke", "audit"])
+async def test_grant_write_wait_does_not_stall_ingress(tmp_path: Path, operation: str) -> None:
+    """The loop stays runnable while another SQLite connection owns the write lock."""
+    engine = create_listener_engine(f"sqlite:///{tmp_path / 'ingress.sqlite'}")
+    init_db(engine)
+    loop = asyncio.get_running_loop()
+    loop_thread = get_ident()
+    attempting_write = asyncio.Event()
+
+    def observe_write_lock(*args: object) -> None:
+        """Signal the event loop before a worker attempts the competing write."""
+        if args[2] == "BEGIN IMMEDIATE" or str(args[2]).startswith("INSERT INTO audit_log"):
+            # Fail directly rather than blocking the test's event loop in SQLite.
+            assert get_ident() != loop_thread
+            loop.call_soon_threadsafe(attempting_write.set)
+
+    try:
+        with Session(engine) as session, engine.connect() as blocker:
+            grant = _make_grant(session)
+            grant_id, original_end = grant.id, grant.end_utc
+            session.rollback()
+            blocker.exec_driver_sql("BEGIN IMMEDIATE")
+            event.listen(engine, "before_cursor_execute", observe_write_lock)
+            service = GrantService(session)
+            async with asyncio.TaskGroup() as tasks:
+                pending: asyncio.Task[AuditLog] | asyncio.Task[AccessGrant]
+                if operation == "audit":
+                    audit = tasks.create_task(
+                        AuditService(session).log_admin_action(uuid4(), "extend_grant")
+                    )
+                    pending = audit
+                else:
+                    mutation = tasks.create_task(
+                        service.extend(grant_id, 5)
+                        if operation == "extend"
+                        else service.revoke(grant_id)
+                    )
+                    pending = mutation
+                try:
+                    await asyncio.wait_for(attempting_write.wait(), timeout=2)
+                    assert not pending.done()
+                finally:
+                    blocker.rollback()
+
+            if operation == "audit":
+                assert audit.result().action == "extend_grant"
+            elif operation == "extend":
+                assert mutation.result().end_utc == original_end + timedelta(minutes=5)
+            else:
+                assert mutation.result().status == GrantStatus.REVOKED
+    finally:
+        engine.dispose()
 
 
 class TestGrantServiceExtend:

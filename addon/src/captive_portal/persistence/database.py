@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Database initialization and table creation via SQLModel."""
 
+import asyncio
 import logging
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import uuid4
@@ -47,11 +48,28 @@ __all__ = [
     "dispose_engine",
     "get_session",
     "init_db",
+    "run_db_work",
 ]
 
 # Global engine instance (initialized by application)
 _engine: Engine | None = None
 _NO_REQUEST = cast(Request, None)
+
+
+async def run_db_work[**P, T](call: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
+    """Keep the caller responsible for the worker until it stops using the database."""
+    task = asyncio.create_task(asyncio.to_thread(call, *args, **kwargs))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.wait((task,))
+            except asyncio.CancelledError:
+                continue
+        if not task.cancelled():
+            task.exception()
+        raise
 
 
 def create_db_engine(database_url: str, echo: bool = False) -> Engine:
