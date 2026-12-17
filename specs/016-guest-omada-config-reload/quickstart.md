@@ -41,6 +41,9 @@ running full-budget cycle, with no guest request or settings poll to
 trigger recovery. Test preferred backend timeout plus reserved fallback,
 multiple failures past freshness expiry and recovery with publication costs
 included in the [timing budget](research.md#scheduling-and-failure-containment).
+Also exercise consecutive successful checks using the full start,
+check and publication budgets: confirmed status must remain fresh
+throughout, without changing the runtime generation.
 
 ## Repository checks at each implementation checkpoint
 

@@ -100,24 +100,28 @@ bounds guest-side checks, not authorization.
 
 ## Scheduling and failure containment
 
-**Decision**: Observe the current saved revision at least every 2 s on a
-healthy DB/scheduler, independent of the verifier. At most one cycle in
-flight, with hard cancellable budgets totaling at most 8 s (initial
-targets: discovery 2 s, OpenAPI validation 3 s, legacy validation 3 s).
-Reserve the fallback slice even if OpenAPI hangs. Start a newly needed
-or recovery cycle within 2 s of detection or completion of the previous
-cycle. While applied, recheck connectivity/authentication within 4 s of the preceding
-cycle's end. Keep retrying failures indefinitely, including failures
-to read/publish DB state; do not use unbounded client retries/backoff
-inside verification. Finish compare-and-publish within 2 s on a healthy
-add-on; expire applied evidence if not refreshed within 15 s of a
-successful supported check.
+**Decision**: Use one checker, with hard cancellable network budgets
+totaling at most 8 s per cycle (initial targets: discovery 2 s, OpenAPI
+validation 3 s, legacy validation 3 s). Reserve the fallback slice even
+if OpenAPI hangs. Poll for saves within 2 s when no cycle is in flight;
+after an in-flight cycle, read the current revision before the next
+check. Allow at most 2 s for publication and no more than 2 s from
+detection of a new revision or completion of a failed cycle to starting
+its next check. While applied, start the next check within 4 s of the
+preceding successful check's completion, including publication in
+those 4 s. Keep retrying failures indefinitely, including failures to
+read/publish DB state; do not use unbounded client retries/backoff.
+Expire applied evidence if not refreshed within 15 s of a successful
+supported check.
 
 **Rationale**: Conservative stable-save budget including an obstructing
-old cycle: `2 + 8 + 2 + 8 + 2 = 22 s`. Recovery just after a failed
-sample starts: `8 + 2 + 8 + 2 = 20 s`; even a 4 s healthy-probe wait in
-place of the 2 s retry wait fits within 25 s. Lease refresh worst case
-`4 + 8 + 2 = 14 s`; failures do not refresh it. Delayed or wedged worker,
+old cycle: `8 + 2 + 2 + 2 + 8 + 2 = 24 s` (old check and publication,
+observation, start delay, new check and publication). Recovery just
+after a failed sample starts: `8 + 2 + 2 + 8 + 2 = 22 s`; even replacing
+the 2 s retry delay with a 4 s healthy check interval stays within 25 s.
+Evidence refresh is at most `4 + 8 + 2 = 14 s` from the last successful
+check, including that check's publication in the 4 s start interval.
+Failures do not refresh it. Delayed or wedged worker,
 restart, DB read error, or failed publication must not retain an applied
 or confirmed claim beyond its freshness window: a stopped listener
 cannot invalidate its own report. The admin view applies the 25 s Pending cap itself
