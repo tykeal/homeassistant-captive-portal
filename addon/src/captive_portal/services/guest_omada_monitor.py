@@ -20,15 +20,20 @@ from starlette.datastructures import State
 
 from captive_portal.config.omada_config import build_checked_omada_config
 from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
+from captive_portal.models.access_grant import AccessGrant
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.omada_guest_status import OmadaGuestStatus
-from captive_portal.persistence.database import run_db_work
 from captive_portal.persistence.omada_reload_repository import (
     FRESHNESS,
     guest_display_state,
     publish_guest_status,
     read_settings,
     read_settings_metadata,
+)
+from captive_portal.services.captive_attempt_service import CaptiveAttemptService
+from captive_portal.services.voucher_write_queue import (
+    VoucherWriteQueue,
+    discard_cancelled_reservation,
 )
 
 logger = logging.getLogger("captive_portal.omada.checked")
@@ -67,7 +72,26 @@ class GuestOmadaMonitor:
         self._stopping = False
         self._pending_db: set[asyncio.Future[Any]] = set()
         self.captive_writer = asyncio.Lock()
+        attempts = CaptiveAttemptService(engine)
+        self.voucher_reservations = self._voucher_queue(
+            attempts.reserve_voucher_batch, discard=lambda grant: attempts.release(grant.id)
+        )
+        self.voucher_finalizations = self._voucher_queue(attempts.finalize_voucher_batch)
         self.snapshot: CheckedRuntime | None = None
+
+    def _voucher_queue[T](
+        self,
+        write: Callable[[list[T]], list[AccessGrant | Exception]],
+        *,
+        discard: Callable[[AccessGrant], None] | None = None,
+    ) -> VoucherWriteQueue[T]:
+        """Bind an operation queue to the listener's shared writer and ownership tracking."""
+
+        def submit(requests: list[T]) -> asyncio.Future[list[AccessGrant | Exception]]:
+            """Offload one batch as a listener-owned transaction."""
+            return self._submit_db(write, requests)
+
+        return VoucherWriteQueue(self.captive_writer, self._pending_db, submit, discard=discard)
 
     async def _db[**P, T](self, call: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
         """Bound the caller's wait without cancelling or losing the SQLite operation."""
@@ -136,22 +160,11 @@ class GuestOmadaMonitor:
                     with suppress(asyncio.CancelledError):
                         await asyncio.wait((future,))
                 if discard is not None:
-                    await self._discard_cancelled_reservation(future, discard)
+                    await discard_cancelled_reservation(future, discard)
                 raise
             finally:
                 owned.set_result(None)
                 self._pending_db.discard(owned)
-
-    async def _discard_cancelled_reservation[T](
-        self, future: asyncio.Future[T], discard: Callable[[T], None]
-    ) -> None:
-        """Release a committed reservation known not to have dispatched."""
-        if future.cancelled() or future.exception() is not None:
-            return
-        try:
-            await run_db_work(discard, future.result())
-        except (SQLAlchemyError, TimeoutError) as exc:
-            logger.warning("Could not discard cancelled reservation (%s)", type(exc).__name__)
 
     def _db_finished(self, future: asyncio.Future[Any]) -> None:
         """Retire completed operations and retrieve errors from abandoned waits."""
@@ -170,8 +183,16 @@ class GuestOmadaMonitor:
         return self._stopping
 
     async def drain_database(self) -> None:
-        """Wait for submitted SQLite operations to release their connections."""
-        await asyncio.gather(*self._pending_db, return_exceptions=True)
+        """Drain SQLite operations and caller cleanup before propagating cancellation."""
+        draining = asyncio.gather(*self._pending_db, return_exceptions=True)
+        interrupted = False
+        while not draining.done():
+            try:
+                await asyncio.shield(draining)
+            except asyncio.CancelledError:
+                interrupted = True
+        if interrupted:
+            raise asyncio.CancelledError
 
     async def run(self) -> None:
         """Poll independently of guest traffic until the owning lifespan cancels."""

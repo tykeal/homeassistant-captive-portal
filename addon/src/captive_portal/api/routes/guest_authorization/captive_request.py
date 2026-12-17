@@ -28,9 +28,10 @@ from captive_portal.services.captive_attempt_service import (
     ActiveBooking,
     CaptiveAttemptService,
     LeaseBusy,
-    LeaseLost,
     StaleAdmission,
+    VoucherReservation,
 )
+from captive_portal.services.captive_finalization import AttemptFinalization, LeaseLost
 from captive_portal.services.captive_revoke_target import CaptiveRevokeTarget
 from captive_portal.services.guest_omada_monitor import CheckedRuntime, GuestOmadaMonitor
 from captive_portal.services.voucher_service import VoucherRedemptionError
@@ -146,16 +147,15 @@ class CaptiveRequest:
     async def reserve_voucher(self, code: str, mac: str) -> AccessGrant:
         """Reserve an eligible voucher slot without redeeming it."""
         monitor, runtime = await self._admit()
-        service = CaptiveAttemptService(monitor.engine)
         try:
-            return await monitor.write_reservation(
-                lambda reserved: service.release(reserved.id),
-                service.reserve_voucher,
-                code,
-                mac,
-                revision=runtime.revision,
-                generation=runtime.generation if monitor.publish else None,
-                revoke_target=self.revoke_target,
+            return await monitor.voucher_reservations.write(
+                VoucherReservation(
+                    code,
+                    mac,
+                    runtime.revision,
+                    runtime.generation if monitor.publish else None,
+                    self.revoke_target,
+                )
             )
         except StaleAdmission as exc:
             _, state = await monitor.admission()
@@ -178,9 +178,7 @@ class CaptiveRequest:
             controller_id = await self._dispatch(grant, monitor, runtime)
             acknowledged = True
             cancelled = Event()
-            result = await monitor.write_attempt(
-                cancelled.set,
-                service.finalize,
+            request = AttemptFinalization(
                 grant,
                 controller_grant_id=controller_id,
                 success_audit=success_audit,
@@ -188,6 +186,11 @@ class CaptiveRequest:
                 can_confirm=lambda: monitor.needs_confirmation(runtime),
                 on_confirmation=lambda: monitor.record_confirmed_generation(runtime),
                 cancelled=cancelled.is_set,
+            )
+            result = (
+                await monitor.voucher_finalizations.write(request, on_cancel=cancelled.set)
+                if grant.voucher_code is not None
+                else await monitor.write_attempt(cancelled.set, service.finalize_request, request)
             )
             committed = True
             return result
