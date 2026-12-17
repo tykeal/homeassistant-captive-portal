@@ -133,13 +133,32 @@ class RevokeGrantResponse(GrantListResponse):
     controller_error: str | None = None
 
 
+def _grant_view(grant: AccessGrant, now: datetime) -> GrantListResponse:
+    """Derive a display status without writing it into the grant's lifecycle state."""
+    result = GrantListResponse.model_validate(grant)
+    if grant.reservation_deadline_utc is not None or grant.status in (
+        GrantStatus.REVOKED,
+        GrantStatus.FAILED,
+    ):
+        return result
+    start = grant.start_utc if grant.start_utc.tzinfo else grant.start_utc.replace(tzinfo=UTC)
+    end = grant.end_utc if grant.end_utc.tzinfo else grant.end_utc.replace(tzinfo=UTC)
+    if now < start:
+        result.status = GrantStatus.PENDING
+    elif now >= end:
+        result.status = GrantStatus.EXPIRED
+    else:
+        result.status = GrantStatus.ACTIVE
+    return result
+
+
 @router.get("/", response_model=list[GrantListResponse])
 async def list_grants(
     status_filter: GrantStatus | None = None,
     limit: int = 100,
     session: Session = Depends(get_session),
     admin_id: UUID = Depends(require_admin),
-) -> list[AccessGrant]:
+) -> list[GrantListResponse]:
     """List access grants (admin only).
 
     Args:
@@ -159,26 +178,8 @@ async def list_grants(
 
     # Don't filter in SQL if we need to compute status
     # We'll filter after computing current status
-    grants = list(cast(list[AccessGrant], session.exec(statement).all()))
-
     current_time = datetime.now(UTC)
-    for grant in grants:
-        if grant.reservation_deadline_utc is None and grant.status not in (
-            GrantStatus.REVOKED,
-            GrantStatus.FAILED,
-        ):
-            # Ensure grant timestamps are timezone-aware for comparison
-            start_utc = (
-                grant.start_utc if grant.start_utc.tzinfo else grant.start_utc.replace(tzinfo=UTC)
-            )
-            end_utc = grant.end_utc if grant.end_utc.tzinfo else grant.end_utc.replace(tzinfo=UTC)
-
-            if current_time < start_utc:
-                grant.status = GrantStatus.PENDING
-            elif current_time >= end_utc:
-                grant.status = GrantStatus.EXPIRED
-            else:
-                grant.status = GrantStatus.ACTIVE
+    grants = [_grant_view(grant, current_time) for grant in session.exec(statement).all()]
 
     # Filter by status if requested
     if status_filter:
@@ -204,7 +205,7 @@ async def get_grant(
     grant_id: UUID,
     session: Session = Depends(get_session),
     admin_id: UUID = Depends(require_admin),
-) -> AccessGrant:
+) -> GrantListResponse:
     """Get specific access grant by ID (admin only).
 
     Args:
@@ -222,26 +223,7 @@ async def get_grant(
     if not grant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grant not found")
 
-    current_time = datetime.now(UTC)
-    if grant.reservation_deadline_utc is None and grant.status not in (
-        GrantStatus.REVOKED,
-        GrantStatus.FAILED,
-    ):
-        # Ensure grant timestamps are timezone-aware for comparison
-        start_utc = (
-            grant.start_utc if grant.start_utc.tzinfo else grant.start_utc.replace(tzinfo=UTC)
-        )
-        end_utc = grant.end_utc if grant.end_utc.tzinfo else grant.end_utc.replace(tzinfo=UTC)
-
-        if current_time < start_utc:
-            grant.status = GrantStatus.PENDING
-        elif current_time >= end_utc:
-            grant.status = GrantStatus.EXPIRED
-        else:
-            grant.status = GrantStatus.ACTIVE
-    assert isinstance(grant, AccessGrant)
-
-    return grant
+    return _grant_view(grant, datetime.now(UTC))
 
 
 @router.post("/{grant_id}/extend", response_model=GrantExtendResponse)

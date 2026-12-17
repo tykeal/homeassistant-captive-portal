@@ -77,12 +77,28 @@ def due_job_ids(engine: Engine, now: datetime, *, limit: int = 50) -> list[UUID]
 
 def _live_grants(mac: str | Mapped[str], now: datetime) -> SelectOfScalar[UUID]:
     """Find live authorization; treating the job's own live lease as a fence too."""
+    pinned = aliased(CaptiveRevokeJob)
+    expiry_pin = (
+        select(pinned.id)
+        .where(
+            col(pinned.id) == col(AccessGrant.id),
+            col(pinned.expiry).is_(True),
+            col(pinned.confirmed_utc).is_(None),
+        )
+        .correlate(AccessGrant)
+        .exists()
+    )
     return select(AccessGrant.id).where(
         col(AccessGrant.mac) == mac,
         or_(
             (col(AccessGrant.status) == GrantStatus.ACTIVE) & (col(AccessGrant.end_utc) > now),
             (col(AccessGrant.status) == GrantStatus.PENDING)
-            & (col(AccessGrant.reservation_deadline_utc) > now),
+            & or_(
+                col(AccessGrant.reservation_deadline_utc) > now,
+                col(AccessGrant.reservation_deadline_utc).is_(None)
+                & (col(AccessGrant.end_utc) > now)
+                & or_(col(AccessGrant.controller_grant_id).is_not(None), expiry_pin),
+            ),
         ),
     )
 

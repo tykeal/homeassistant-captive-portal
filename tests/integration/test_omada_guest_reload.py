@@ -9,6 +9,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.engine import Engine
 from sqlmodel import Session
 
 from captive_portal.api.routes.grants import list_grants
@@ -18,16 +19,51 @@ from captive_portal.controllers.tp_omada.authorization_reply import OmadaAuthori
 from captive_portal.controllers.tp_omada.legacy_adapter import OmadaLegacyAdapter
 from captive_portal.controllers.tp_omada.openapi_adapter import OmadaOpenApiAdapter
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
+from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
 from captive_portal.models.ha_integration_config import HAIntegrationConfig, IdentifierAttr
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.rental_control_event import RentalControlEvent
 from captive_portal.models.voucher import Voucher
+from captive_portal.persistence.captive_revoke_repository import claim_job, due_job_ids
 from captive_portal.persistence.omada_reload_repository import read_settings, save_settings
 from captive_portal.services import guest_omada_monitor as monitor_module
 from captive_portal.services.grant_service import GrantOperationError, GrantService
 
 from .conftest import extract_csrf_token
 from .omada_reload_harness import Listener, listeners
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored_status", [GrantStatus.ACTIVE, GrantStatus.PENDING])
+async def test_listed_early_checkin_keeps_confirmed_access(
+    db_session: Session, db_engine: Engine, stored_status: GrantStatus
+) -> None:
+    """Listing may show a future start without weakening the durable device fence."""
+    now = datetime.now(UTC)
+    mac = "AA:BB:CC:DD:EE:FF"
+    grant = AccessGrant(
+        mac=mac,
+        device_id=mac,
+        booking_ref="0123",
+        start_utc=now + timedelta(minutes=10),
+        end_utc=now + timedelta(hours=1),
+        status=stored_status,
+    )
+    grant_id, abandoned_id = grant.id, uuid4()
+    db_session.add(grant)
+    db_session.add(CaptiveRevokeJob(id=abandoned_id, mac=mac, target_json="{}", due_utc=now))
+    db_session.add(
+        CaptiveRevokeJob(id=grant_id, mac=mac, target_json="{}", due_utc=grant.end_utc, expiry=True)
+    )
+    db_session.commit()
+
+    listed = await list_grants(session=db_session, admin_id=uuid4())
+    assert [item.status for item in listed] == [GrantStatus.PENDING]
+    assert due_job_ids(db_engine, now) == []
+    assert claim_job(db_engine, abandoned_id, now) is None
+    with Session(db_engine) as reader:
+        saved = reader.get(AccessGrant, grant_id)
+        assert saved is not None and saved.status == stored_status
 
 
 async def _submit_code(
