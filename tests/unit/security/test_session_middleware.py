@@ -4,21 +4,57 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
+import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from starlette.types import Receive, Scope, Send
 
+from captive_portal.security import session_middleware
 from captive_portal.security.session_middleware import (
     SessionConfig,
     SessionData,
     SessionMiddleware,
     SessionStore,
+    apply_runtime_session_config,
     refresh_runtime_session_config,
 )
+
+
+@pytest.mark.asyncio
+async def test_runtime_config_keeps_newest_saved_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Worker completion order must not overwrite a later saved timeout."""
+    state = SimpleNamespace(session_config=SessionConfig(), session_store=SessionStore())
+    loop = asyncio.get_running_loop()
+    waiting = asyncio.Event()
+    resume = Event()
+    real_refresh = refresh_runtime_session_config
+
+    def refresh(state: Any, idle: int, maximum: int, **kwargs: Any) -> SessionConfig:
+        """Delay publishing the first update until the second worker has applied."""
+        if idle == 30:
+            loop.call_soon_threadsafe(waiting.set)
+            assert resume.wait(5)
+        return real_refresh(state, idle, maximum, **kwargs)
+
+    monkeypatch.setattr(session_middleware, "refresh_runtime_session_config", refresh)
+    older = asyncio.create_task(apply_runtime_session_config(state, 30, 8))
+    try:
+        await asyncio.wait_for(waiting.wait(), 3)
+        await apply_runtime_session_config(state, 5, 6)
+    finally:
+        resume.set()
+        await older
+    assert state.session_config.idle_minutes == 5
+    assert state.session_config.max_hours == 6
 
 
 async def _noop_app(scope: Scope, receive: Receive, send: Send) -> None:

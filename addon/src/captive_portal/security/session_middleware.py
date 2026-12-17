@@ -1,22 +1,14 @@
 # SPDX-FileCopyrightText: 2025 Andrew Grimberg <tykeal@bardicgrove.org>
 # SPDX-License-Identifier: Apache-2.0
 
-"""
-Session management middleware for admin authentication.
-
-Implements secure session handling with:
-- HTTP-only session cookies (D12)
-- Configurable idle timeout (default 30 minutes) (D17)
-- Configurable absolute timeout (default 8 hours) (D17)
-- Secure, SameSite=Strict cookie attributes
-- Session rotation on privilege escalation
-"""
+"""Admin session cookies, current staff identity, and configurable expiry."""
 
 import logging
 import secrets
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from threading import RLock
 from typing import Any, Literal
 from uuid import UUID
@@ -60,6 +52,8 @@ def refresh_runtime_session_config(
     app_state: Any,
     idle_minutes: int,
     max_hours: int,
+    *,
+    revision: int = 0,
 ) -> SessionConfig:
     """Apply persisted session timeout settings to app state.
 
@@ -67,6 +61,7 @@ def refresh_runtime_session_config(
         app_state: FastAPI application state that stores session_config.
         idle_minutes: Saved session idle timeout in minutes.
         max_hours: Saved absolute session timeout in hours.
+        revision: Publication order assigned by the listener's request loop.
 
     Returns:
         Refreshed SessionConfig instance used by runtime session handling.
@@ -86,6 +81,8 @@ def refresh_runtime_session_config(
     session_store = getattr(app_state, "session_store", None)
     with session_store.finalization_gate if session_store is not None else nullcontext():
         if session_store is not None:
+            if revision and revision <= session_store.applied_config_revision:
+                return current_config
             session_store.cleanup_expired(current_config)
             for session in session_store._sessions.values():
                 session.expires_utc = min(
@@ -93,6 +90,8 @@ def refresh_runtime_session_config(
                     session.created_utc + timedelta(hours=saved_config.max_hours),
                 )
             session_store.cleanup_expired(saved_config)
+            if revision:
+                session_store.applied_config_revision = revision
 
         current_config.idle_minutes = saved_config.idle_minutes
         current_config.max_hours = saved_config.max_hours
@@ -104,7 +103,13 @@ async def apply_runtime_session_config(
     app_state: Any, idle_minutes: int, max_hours: int
 ) -> SessionConfig:
     """Refresh session settings without acquiring the gate on the request loop."""
-    return await run_db_work(refresh_runtime_session_config, app_state, idle_minutes, max_hours)
+    # Both settings handlers call this directly after synchronous persistence,
+    # before they yield. Workers can acquire the gate in a different order.
+    store = getattr(app_state, "session_store", None)
+    revision = next(store.config_revisions) if store is not None else 0
+    return await run_db_work(
+        refresh_runtime_session_config, app_state, idle_minutes, max_hours, revision=revision
+    )
 
 
 def _is_session_data_expired(
@@ -145,6 +150,8 @@ class SessionStore:
         """Initialize empty session store."""
         self._sessions: dict[str, SessionData] = {}
         self.finalization_gate = RLock()
+        self.config_revisions = count(1)
+        self.applied_config_revision = 0
 
     def create(
         self,
