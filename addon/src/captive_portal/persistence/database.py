@@ -5,10 +5,11 @@
 import logging
 from collections.abc import Generator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
+from fastapi import Request
 from sqlalchemy import inspect, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlmodel import Session, SQLModel, create_engine
 
 # Import all models to ensure they're registered with SQLModel metadata
@@ -20,6 +21,11 @@ from captive_portal.models.ha_integration_config import HAIntegrationConfig
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.rental_control_event import RentalControlEvent
 from captive_portal.models.voucher import Voucher
+from captive_portal.persistence.schema_migrations import (
+    migrate_omada_openapi_fields,
+    migrate_omada_reload_fields,
+    migration_connection,
+)
 
 __all__ = [
     "AccessGrant",
@@ -38,6 +44,7 @@ __all__ = [
 
 # Global engine instance (initialized by application)
 _engine: Engine | None = None
+_NO_REQUEST = cast(Request, None)
 
 
 def create_db_engine(database_url: str, echo: bool = False) -> Engine:
@@ -51,13 +58,13 @@ def create_db_engine(database_url: str, echo: bool = False) -> Engine:
         Configured SQLAlchemy engine
     """
     global _engine
-    connect_args = {}
-    if database_url.startswith("sqlite"):
-        # SQLite-specific: enable foreign key constraints
-        connect_args = {"check_same_thread": False}
-
-    _engine = create_engine(database_url, echo=echo, connect_args=connect_args)
+    _engine = create_listener_engine(database_url, echo)
     return _engine
+
+
+def create_listener_engine(database_url: str, echo: bool = False) -> Engine:
+    """Create a listener-owned SQLite engine usable by request worker threads."""
+    return create_engine(database_url, echo=echo, connect_args={"check_same_thread": False})
 
 
 def init_db(engine: Engine, drop_existing: bool = False) -> None:
@@ -71,19 +78,22 @@ def init_db(engine: Engine, drop_existing: bool = False) -> None:
         engine: SQLAlchemy engine
         drop_existing: Drop existing tables before creation (destructive)
     """
-    if drop_existing:
-        SQLModel.metadata.drop_all(engine)
-    SQLModel.metadata.create_all(engine)
-    _migrate_voucher_activated_utc(engine)
-    _migrate_accessgrant_omada_params(engine)
-    _migrate_vlan_allowed_vlans(engine)
-    _migrate_voucher_max_devices(engine)
-    _migrate_voucher_status_changed_utc(engine)
-    _migrate_portal_config_session_fields(engine)
-    _migrate_omada_openapi_fields(engine)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        if drop_existing:
+            SQLModel.metadata.drop_all(conn)
+        SQLModel.metadata.create_all(conn)
+        _migrate_voucher_activated_utc(conn)
+        _migrate_accessgrant_omada_params(conn)
+        _migrate_vlan_allowed_vlans(conn)
+        _migrate_voucher_max_devices(conn)
+        _migrate_voucher_status_changed_utc(conn)
+        _migrate_portal_config_session_fields(conn)
+        migrate_omada_openapi_fields(conn)
+        migrate_omada_reload_fields(conn)
 
 
-def _migrate_voucher_activated_utc(engine: Engine) -> None:
+def _migrate_voucher_activated_utc(engine: Engine | Connection) -> None:
     """Add activated_utc column and backfill legacy rows.
 
     SQLite's CREATE TABLE IF NOT EXISTS will not add columns to
@@ -102,7 +112,7 @@ def _migrate_voucher_activated_utc(engine: Engine) -> None:
         return
     columns = {c["name"] for c in insp.get_columns("voucher")}
 
-    with engine.begin() as conn:
+    with migration_connection(engine) as conn:
         if "activated_utc" not in columns:
             conn.execute(text("ALTER TABLE voucher ADD COLUMN activated_utc DATETIME"))
             logger.info("Migrated voucher table: added activated_utc column.")
@@ -128,7 +138,7 @@ def _migrate_voucher_activated_utc(engine: Engine) -> None:
         )
 
 
-def _migrate_accessgrant_omada_params(engine: Engine) -> None:
+def _migrate_accessgrant_omada_params(engine: Engine | Connection) -> None:
     """Add Omada connection-parameter columns to the accessgrant table.
 
     These columns store the gateway/AP context that was used when the
@@ -152,7 +162,7 @@ def _migrate_accessgrant_omada_params(engine: Engine) -> None:
         "omada_radio_id": "VARCHAR(2)",
     }
 
-    with engine.begin() as conn:
+    with migration_connection(engine) as conn:
         for col, col_type in new_columns.items():
             if col not in columns:
                 conn.execute(text(f"ALTER TABLE accessgrant ADD COLUMN {col} {col_type}"))
@@ -162,19 +172,20 @@ def _migrate_accessgrant_omada_params(engine: Engine) -> None:
                 )
 
 
-def get_session() -> Generator[Session, None, None]:
+def get_session(request: Request = _NO_REQUEST) -> Generator[Session, None, None]:
     """FastAPI dependency for database sessions.
 
     Yields:
         Database session that will be automatically closed after use.
     """
-    if _engine is None:
+    engine = getattr(request.app.state, "db_engine", _engine) if request is not None else _engine
+    if engine is None:
         raise RuntimeError("Database engine not initialized. Call create_db_engine() first.")
-    with Session(_engine) as session:
+    with Session(engine) as session:
         yield session
 
 
-def _migrate_vlan_allowed_vlans(engine: Engine) -> None:
+def _migrate_vlan_allowed_vlans(engine: Engine | Connection) -> None:
     """Add allowed_vlans JSON column to integration and voucher tables.
 
     Existing rows receive NULL (unrestricted) so deployments that
@@ -191,7 +202,7 @@ def _migrate_vlan_allowed_vlans(engine: Engine) -> None:
             continue
         columns = {c["name"] for c in insp.get_columns(table_name)}
         if "allowed_vlans" not in columns:
-            with engine.begin() as conn:
+            with migration_connection(engine) as conn:
                 conn.execute(
                     text(f"ALTER TABLE {table_name} ADD COLUMN allowed_vlans JSON DEFAULT NULL")
                 )
@@ -201,13 +212,16 @@ def _migrate_vlan_allowed_vlans(engine: Engine) -> None:
             )
 
 
-def dispose_engine() -> None:
-    """Dispose the global database engine, closing all pooled connections.
+def dispose_engine(engine: Engine | None = None) -> None:
+    """Dispose the owned listener engine, or the standalone global engine.
 
     Safe to call when no engine has been created — logs a debug message
     and returns without error.
     """
     global _engine
+    if engine is not None:
+        engine.dispose()
+        return
     if _engine is None:
         logging.getLogger("captive_portal.persistence").debug(
             "dispose_engine() called but no engine exists — no-op."
@@ -217,7 +231,7 @@ def dispose_engine() -> None:
     _engine = None
 
 
-def _migrate_voucher_max_devices(engine: Engine) -> None:
+def _migrate_voucher_max_devices(engine: Engine | Connection) -> None:
     """Add max_devices column to the voucher table.
 
     Existing rows receive the default value of 1 (single-device
@@ -233,14 +247,14 @@ def _migrate_voucher_max_devices(engine: Engine) -> None:
         return
     columns = {c["name"] for c in insp.get_columns("voucher")}
     if "max_devices" not in columns:
-        with engine.begin() as conn:
+        with migration_connection(engine) as conn:
             conn.execute(text("ALTER TABLE voucher ADD COLUMN max_devices INTEGER DEFAULT 1"))
         logger.info(
             "Migrated voucher table: added max_devices column.",
         )
     else:
         # Backfill any NULL values from partial migrations
-        with engine.begin() as conn:
+        with migration_connection(engine) as conn:
             result: Any = conn.execute(
                 text("UPDATE voucher SET max_devices = 1 WHERE max_devices IS NULL")
             )
@@ -251,7 +265,7 @@ def _migrate_voucher_max_devices(engine: Engine) -> None:
                 )
 
 
-def _migrate_voucher_status_changed_utc(engine: Engine) -> None:
+def _migrate_voucher_status_changed_utc(engine: Engine | Connection) -> None:
     """Add status_changed_utc column and backfill terminal-status timestamps.
 
     Adds a nullable ``DATETIME`` column ``status_changed_utc`` to the
@@ -278,7 +292,7 @@ def _migrate_voucher_status_changed_utc(engine: Engine) -> None:
 
     migration_time = datetime.now(UTC)
 
-    with engine.begin() as conn:
+    with migration_connection(engine) as conn:
         if "status_changed_utc" not in columns:
             conn.execute(text("ALTER TABLE voucher ADD COLUMN status_changed_utc DATETIME"))
             logger.info("Migrated voucher table: added status_changed_utc column.")
@@ -339,7 +353,7 @@ def _migrate_voucher_status_changed_utc(engine: Engine) -> None:
             )
 
 
-def _migrate_portal_config_session_fields(engine: Engine) -> None:
+def _migrate_portal_config_session_fields(engine: Engine | Connection) -> None:
     """Add session timeout and guest URL columns to the portal_config table.
 
     Existing rows receive sensible defaults so databases created before
@@ -360,7 +374,7 @@ def _migrate_portal_config_session_fields(engine: Engine) -> None:
         "guest_external_url": "VARCHAR(2048) DEFAULT ''",
     }
 
-    with engine.begin() as conn:
+    with migration_connection(engine) as conn:
         for col, col_type in new_columns.items():
             if col not in columns:
                 conn.execute(text(f"ALTER TABLE portal_config ADD COLUMN {col} {col_type}"))
@@ -368,39 +382,3 @@ def _migrate_portal_config_session_fields(engine: Engine) -> None:
                     "Migrated portal_config table: added %s column.",
                     col,
                 )
-
-
-def _migrate_omada_openapi_fields(engine: Engine) -> None:
-    """Add OpenAPI credential and mode columns to omada_config.
-
-    Existing singleton rows receive empty credential values and
-    ``openapi_mode='auto'`` so legacy-only deployments continue to
-    work without operator action.
-
-    Args:
-        engine: SQLAlchemy engine to inspect and migrate.
-    """
-    logger = logging.getLogger("captive_portal.persistence")
-    insp = inspect(engine)
-    if "omada_config" not in insp.get_table_names():
-        return
-    columns = {c["name"] for c in insp.get_columns("omada_config")}
-    new_columns: dict[str, str] = {
-        "client_id": "VARCHAR(255) DEFAULT ''",
-        "encrypted_client_secret": "VARCHAR(1024) DEFAULT ''",
-        "openapi_mode": "VARCHAR(16) DEFAULT 'auto'",
-    }
-
-    with engine.begin() as conn:
-        for col, col_type in new_columns.items():
-            if col not in columns:
-                conn.execute(text(f"ALTER TABLE omada_config ADD COLUMN {col} {col_type}"))
-                logger.info("Migrated omada_config table: added %s column.", col)
-        conn.execute(
-            text(
-                "UPDATE omada_config "
-                "SET client_id = COALESCE(client_id, ''), "
-                "encrypted_client_secret = COALESCE(encrypted_client_secret, ''), "
-                "openapi_mode = COALESCE(NULLIF(openapi_mode, ''), 'auto')"
-            )
-        )

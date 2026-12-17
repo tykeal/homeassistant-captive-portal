@@ -22,8 +22,8 @@ from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConf
 from captive_portal.integrations.ha_client import HAClient
 from captive_portal.integrations.ha_poller import HAPoller
 from captive_portal.integrations.rental_control_service import RentalControlService
+from captive_portal.persistence.database import create_listener_engine as create_db_engine
 from captive_portal.persistence.database import (
-    create_db_engine,
     dispose_engine,
     init_db,
 )
@@ -127,14 +127,15 @@ def _make_lifespan(
         # a clear message instead of an opaque database error.
         settings.validate_db_path()
 
+        engine = create_db_engine(f"sqlite:///{settings.db_path}")
         try:
-            engine = create_db_engine(f"sqlite:///{settings.db_path}")
             init_db(engine)
             logger.info("Database initialized at %s", settings.db_path)
         except Exception:
-            dispose_engine()
+            dispose_engine(engine)
             raise
 
+        app.state.db_engine = engine
         await _run_config_migration(settings, engine)
 
         ha_client = HAClient(settings.ha_base_url, settings.ha_token)
@@ -196,7 +197,8 @@ def _make_lifespan(
         app.state.poller_session.close()
         await app.state.ha_client.close()
         logger.info("HAClient closed.")
-        dispose_engine()
+        app.state.db_engine = None
+        dispose_engine(engine)
         logger.info("Database connections closed.")
 
     return lifespan

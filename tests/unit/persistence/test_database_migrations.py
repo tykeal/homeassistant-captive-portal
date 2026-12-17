@@ -14,6 +14,7 @@ from sqlmodel import Session, create_engine
 
 from captive_portal.models.portal_config import PortalConfig
 from captive_portal.persistence import database
+from captive_portal.persistence.schema_migrations import migrate_omada_openapi_fields
 
 
 def _engine() -> Engine:
@@ -81,7 +82,7 @@ def test_migrations_skip_missing_tables() -> None:
     database._migrate_voucher_max_devices(engine)
     database._migrate_voucher_status_changed_utc(engine)
     database._migrate_portal_config_session_fields(engine)
-    database._migrate_omada_openapi_fields(engine)
+    migrate_omada_openapi_fields(engine)
 
     assert inspect(engine).get_table_names() == []
 
@@ -192,7 +193,7 @@ def test_omada_migration_adds_openapi_fields_and_defaults() -> None:
         conn.execute(text("CREATE TABLE omada_config (id INTEGER PRIMARY KEY)"))
         conn.execute(text("INSERT INTO omada_config (id) VALUES (1)"))
 
-    database._migrate_omada_openapi_fields(engine)
+    migrate_omada_openapi_fields(engine)
 
     assert {"client_id", "encrypted_client_secret", "openapi_mode"} <= _columns(
         engine,

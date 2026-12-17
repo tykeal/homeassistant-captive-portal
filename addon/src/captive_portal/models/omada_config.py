@@ -7,6 +7,8 @@ in the database.  The password is kept as Fernet-encrypted ciphertext
 so it is never visible in plaintext database dumps.
 """
 
+from datetime import datetime
+
 from pydantic import field_validator
 from sqlmodel import Field, SQLModel
 
@@ -31,6 +33,9 @@ class OmadaConfig(SQLModel, table=True):
         client_id: OpenAPI application client identifier.
         encrypted_client_secret: Fernet-encrypted OpenAPI client secret.
         openapi_mode: Backend selection mode (auto, openapi, or legacy).
+        settings_revision: Monotonic revision assigned by the settings writer.
+        accepted_utc: Time the latest revision was accepted.
+        intent: Whether the saved configuration is unset, enabled or disabled.
     """
 
     __tablename__ = "omada_config"
@@ -47,6 +52,9 @@ class OmadaConfig(SQLModel, table=True):
     client_id: str = Field(default="", max_length=255)
     encrypted_client_secret: str = Field(default="", max_length=1024)
     openapi_mode: str = Field(default="auto", max_length=16)
+    settings_revision: int = Field(default=0)
+    accepted_utc: datetime | None = Field(default=None)
+    intent: str = Field(default="unset", max_length=16)
 
     @field_validator("openapi_mode")
     @classmethod

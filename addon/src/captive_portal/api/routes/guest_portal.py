@@ -95,11 +95,8 @@ def _get_optional_session(
         return
 
     try:
-        session_factory = request.app.dependency_overrides.get(
-            get_session,
-            get_session,
-        )
-        gen = session_factory()
+        session_factory = request.app.dependency_overrides.get(get_session)
+        gen = get_session(request) if session_factory is None else session_factory()
         session = next(gen)
         try:
             yield session

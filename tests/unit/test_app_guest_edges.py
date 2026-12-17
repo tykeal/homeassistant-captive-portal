@@ -134,7 +134,7 @@ async def test_app_lifespan_disposes_engine_on_init_failure(
         """Raise a synthetic database initialization failure."""
         raise RuntimeError("init failed")
 
-    def dispose() -> None:
+    def dispose(_engine: object) -> None:
         """Record disposal."""
         nonlocal disposed
         disposed = True
@@ -251,7 +251,7 @@ async def test_guest_lifespan_disposes_engine_on_init_failure(
         """Raise a synthetic database initialization failure."""
         raise RuntimeError("guest init failed")
 
-    def dispose() -> None:
+    def dispose(_engine: object) -> None:
         """Record disposal."""
         nonlocal disposed
         disposed = True
@@ -316,9 +316,8 @@ async def test_guest_lifespan_loads_configured_omada(
 
     monkeypatch.setattr(guest_module, "create_db_engine", lambda _url: object())
     monkeypatch.setattr(guest_module, "init_db", lambda _engine: None)
-    monkeypatch.setattr(guest_module, "dispose_engine", lambda: None)
+    monkeypatch.setattr(guest_module, "dispose_engine", lambda _engine: None)
     monkeypatch.setattr(guest_module, "_run_config_migration", no_migration)
-    monkeypatch.setattr(guest_module.booking_authorize, "set_db_engine", lambda _engine: None)
     monkeypatch.setattr("sqlmodel.Session", _FakeSession)
     monkeypatch.setattr(
         "captive_portal.config.omada_config.build_omada_config",

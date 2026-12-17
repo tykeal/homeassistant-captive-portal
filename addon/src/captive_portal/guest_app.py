@@ -22,7 +22,6 @@ from fastapi import FastAPI
 from fastapi.templating import Jinja2Templates
 
 from captive_portal._version import __version__
-from captive_portal.api.routes import booking_authorize
 from captive_portal.config.settings import AppSettings
 from captive_portal.guest_debug import DebugLoggingMiddleware as _DebugLoggingMiddleware
 from captive_portal.guest_routes import (
@@ -30,8 +29,8 @@ from captive_portal.guest_routes import (
     mount_guest_static,
     register_guest_routes_and_handlers,
 )
+from captive_portal.persistence.database import create_listener_engine as create_db_engine
 from captive_portal.persistence.database import (
-    create_db_engine,
     dispose_engine,
     init_db,
 )
@@ -112,16 +111,16 @@ def _make_guest_lifespan(
 
         settings.validate_db_path()
 
+        engine = create_db_engine(f"sqlite:///{settings.db_path}")
         try:
-            engine = create_db_engine(f"sqlite:///{settings.db_path}")
             init_db(engine)
             await _run_config_migration(settings, engine)
-            booking_authorize.set_db_engine(engine)
             logger.info("Guest listener database initialized at %s", settings.db_path)
         except Exception:
-            dispose_engine()
+            dispose_engine(engine)
             raise
 
+        app.state.db_engine = engine
         # Configure Omada controller integration (from DB)
         from sqlmodel import Session as _Session
         from sqlmodel import select as _select
@@ -168,7 +167,8 @@ def _make_guest_lifespan(
 
         yield
 
-        dispose_engine()
+        app.state.db_engine = None
+        dispose_engine(engine)
         logger.info("Guest listener database connections closed.")
 
     return lifespan
