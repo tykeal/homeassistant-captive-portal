@@ -329,6 +329,60 @@ async def test_attempt_dispatched_before_save_does_not_change_new_guest_status(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["GET", "POST"])
+async def test_late_authorization_cannot_confirm_after_same_revision_outage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """Recover without a save while a positively confirmed old attempt is in flight."""
+    started, release = asyncio.Event(), asyncio.Event()
+    writes = 0
+    clock = 0.0
+
+    async def authorize(_adapter: OmadaLegacyAdapter, **_kwargs: object) -> dict[str, str]:
+        """Hold the first write, then report an outage to a separate guest."""
+        nonlocal writes
+        writes += 1
+        if writes == 1:
+            started.set()
+            await release.wait()
+        elif writes == 2:
+            raise OmadaAuthorizationTransportError("private-transport-error")
+        return {"grant_id": "confirmed", "status": "active"}
+
+    monkeypatch.setattr(module, "build_checked_omada_config", _probe)
+    monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
+    monkeypatch.setattr(OmadaLegacyAdapter, "authorize", authorize)
+    codes = ("OUTAGE01", "OUTAGE02")
+    async with listeners(tmp_path / "captive-outage.sqlite") as (ingress, guest):
+        engine = ingress.app.state.db_engine
+        with Session(engine) as session:
+            assert save_settings(session, _enable) is not None
+            _seed_codes(session, codes)
+        monitor = guest.app.state.captive_omada
+        monitor._monotonic = lambda: clock
+        await monitor.poll()
+        first = monitor.snapshot.generation
+        old = asyncio.create_task(_submit_code(guest, method, codes[0]))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            assert await _submit_code(guest, method, codes[1]) == 502
+            assert _report_state(engine) == "unavailable"
+            assert await _submit_code(guest, method, codes[1]) == 503
+            assert writes == 2
+            clock = 2.0
+            await monitor.poll()
+            assert monitor.snapshot.generation != first
+        finally:
+            release.set()
+            assert await old == 303
+        assert _report_state(engine) == "applied"
+        assert await _submit_code(guest, method, codes[1]) == 303
+        config, report = read_settings(engine)
+        assert config.settings_revision == 1
+        assert report is not None and report.access_confirmed
+
+
+@pytest.mark.asyncio
 async def test_cancelled_controller_wait_releases_voucher_for_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

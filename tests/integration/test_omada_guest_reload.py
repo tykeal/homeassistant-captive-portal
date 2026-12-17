@@ -82,9 +82,11 @@ async def test_ingress_and_guest_recheck_separately_after_save(
     probes: list[str] = []
     dispatches: list[str] = []
 
-    async def check(config: OmadaConfig) -> OmadaRuntimeConfig:
+    async def check(config: OmadaConfig) -> OmadaRuntimeConfig | None:
         """Return a version-specific checked fake runtime."""
         probes.append(config.controller_url)
+        if not config.controller_url:
+            return None
         return OmadaRuntimeConfig(
             selected_backend="legacy",
             selection_reason="fake login accepted",
@@ -111,18 +113,25 @@ async def test_ingress_and_guest_recheck_separately_after_save(
         local = ingress.app.state.captive_omada
         assert private is not local
 
-        def save(url: str) -> None:
+        def save(url: str, intent: str = "enabled") -> None:
             """Record a saved controller without making any controller calls."""
 
             def update(config: OmadaConfig) -> bool:
                 """Set the requested URL as enabled."""
-                config.intent = "enabled"
+                config.intent = intent
                 config.controller_url = url
                 return True
 
             with Session(ingress.app.state.db_engine) as session:
                 assert save_settings(session, update) is not None
 
+        with Session(ingress.app.state.db_engine) as session:
+            _seed_codes(session, codes)
+        save("")
+        await private.poll()
+        await local.poll()
+        assert await _submit_code(guest, method, codes[0]) == 503
+        assert await _submit_code(ingress, method, codes[1]) == 503
         save("https://a.example.test")
         await private.poll()
         await local.poll()
@@ -131,8 +140,6 @@ async def test_ingress_and_guest_recheck_separately_after_save(
         assert private.snapshot.runtime is not local.snapshot.runtime
 
         save("https://b.example.test")
-        with Session(ingress.app.state.db_engine) as session:
-            _seed_codes(session, codes)
         assert await _submit_code(guest, method, codes[0]) == 503
         await private.poll()
         ingress.app.state.omada_config = private.snapshot.runtime
@@ -152,7 +159,13 @@ async def test_ingress_and_guest_recheck_separately_after_save(
         assert report is not None
         assert report.runtime_generation == private.snapshot.generation
         assert report.runtime_generation != local.snapshot.generation
-        assert probes == ["https://a.example.test"] * 2 + ["https://b.example.test"] * 2
+        assert probes == [""] * 2 + ["https://a.example.test"] * 2 + ["https://b.example.test"] * 2
+        save("https://b.example.test", intent="disabled")
+        await private.poll()
+        await local.poll()
+        _, report = read_settings(guest.app.state.db_engine)
+        assert report is not None and report.state == "disabled"
+        assert private.snapshot is None and local.snapshot is None
 
 
 @pytest.mark.asyncio
