@@ -11,6 +11,7 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
+from captive_portal.models.audit_log import AuditLog
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.omada_guest_status import OmadaGuestStatus
 from captive_portal.models.voucher import Voucher, VoucherStatus
@@ -197,11 +198,12 @@ class CaptiveAttemptService:
         attempt: AccessGrant,
         *,
         controller_grant_id: str | None,
+        success_audit: AuditLog | None = None,
         guest_evidence: tuple[int, str] | None = None,
         can_confirm: Callable[[], bool] | None = None,
         cancelled: Callable[[], bool] | None = None,
     ) -> AccessGrant:
-        """Commit activation and voucher use together after confirmed controller I/O."""
+        """Commit activation, voucher use and success audit after confirmed controller I/O."""
         with self._writer(cancelled) as session:
             now = self.clock()
             grant = _live_reservation(session, attempt.id, now)
@@ -219,6 +221,8 @@ class CaptiveAttemptService:
             if guest_evidence is not None and can_confirm is not None and can_confirm():
                 revision, generation = guest_evidence
                 confirm_guest_access(session, revision=revision, generation=generation, now=now)
+            if success_audit is not None:
+                session.add(success_audit)
         return grant
 
     def release(self, grant_id: UUID) -> None:

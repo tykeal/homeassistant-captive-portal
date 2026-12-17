@@ -8,12 +8,13 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, create_engine
 
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.omada_guest_status import OmadaGuestStatus
 from captive_portal.persistence import omada_reload_repository as repository
-from captive_portal.persistence.database import init_db
+from captive_portal.persistence.database import create_listener_engine, init_db
 
 
 @pytest.fixture
@@ -38,6 +39,50 @@ def _applied(checked: datetime, generation: str = "checked") -> OmadaGuestStatus
         state="applied",
         last_checked_utc=checked,
     )
+
+
+def test_publication_does_not_evaluate_fence_until_readers_release(engine: Engine) -> None:
+    """Prevent any commit blocked on readers from passing the deadline fence early."""
+    checked_fence = False
+
+    def fence() -> bool:
+        """Track whether publication reached its last check."""
+        nonlocal checked_fence
+        checked_fence = True
+        return True
+
+    with Session(engine) as reader:
+        reader.connection().exec_driver_sql("BEGIN")
+        assert reader.get(OmadaConfig, 1) is not None
+        with engine.connect() as writer:
+            writer.exec_driver_sql("PRAGMA busy_timeout=0")
+
+        with pytest.raises(OperationalError, match="database is locked"):
+            repository.publish_guest_status(
+                engine, _applied(datetime.now(UTC)), expected_token=None, can_publish=fence
+            )
+        assert not checked_fence
+    _, report = repository.read_settings(engine)
+    assert report is None
+
+
+def test_memory_publication_keeps_readiness_probe_available() -> None:
+    """Keep the shared-cache memory database schema open to concurrent readers."""
+    database = create_listener_engine("sqlite:///:memory:")
+    try:
+        init_db(database)
+
+        def fence() -> bool:
+            """Run the same connectivity query as the readiness route."""
+            with database.connect() as reader:
+                assert reader.exec_driver_sql("SELECT 1").scalar_one() == 1
+            return True
+
+        assert repository.publish_guest_status(
+            database, _applied(datetime.now(UTC)), expected_token=None, can_publish=fence
+        )
+    finally:
+        database.dispose()
 
 
 @pytest.mark.parametrize("commit", [False, True])

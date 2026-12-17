@@ -635,15 +635,14 @@ async def test_context_denials_and_success_audit() -> None:
         target_id="ABC123",
         vlan_meta={"vlan_allowed": True},
     )
-    await context.audit_success(
-        audit_service=audit,  # type: ignore[arg-type]
+    entry = context.build_success_audit(
         request=_request(headers={"User-Agent": "pytest"}),
         client_ip="198.51.100.7",
         mac_address="AA:BB:CC:DD:EE:FF",
         decision=decision,
     )
-    assert audit.calls[-1]["outcome"] == "success"
-    assert audit.calls[-1]["meta"]["vlan_allowed"] is True
+    assert entry.outcome == "success"
+    assert entry.meta is not None and entry.meta["vlan_allowed"] is True
 
 
 @pytest.mark.asyncio

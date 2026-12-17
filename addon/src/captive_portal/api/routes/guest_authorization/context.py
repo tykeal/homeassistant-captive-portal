@@ -12,6 +12,7 @@ from sqlmodel import Session
 
 from captive_portal.controllers.tp_omada.adapter_protocol import OmadaControllerAdapter
 from captive_portal.models.access_grant import AccessGrant
+from captive_portal.models.audit_log import AuditLog
 from captive_portal.models.portal_config import PortalConfig
 from captive_portal.security.rate_limiter import RateLimiter
 from captive_portal.services.audit_service import AuditService
@@ -376,23 +377,14 @@ async def audit_controller_failure(
     )
 
 
-async def audit_success(
+def build_success_audit(
     *,
-    audit_service: AuditService,
     request: Request,
     client_ip: str,
     mac_address: str,
     decision: AuthorizationDecisionResult,
-) -> None:
-    """Write the current successful authorization audit entry.
-
-    Args:
-        audit_service: Audit log writer.
-        request: Incoming FastAPI request.
-        client_ip: Resolved client IP address.
-        mac_address: Validated MAC address.
-        decision: Voucher or booking decision result.
-    """
+) -> AuditLog:
+    """Prepare an audit entry to persist only if finalization succeeds."""
     success_meta: dict[str, Any] = {
         "client_ip": client_ip,
         "mac": mac_address,
@@ -403,7 +395,7 @@ async def audit_success(
     }
     if decision.vlan_meta:
         success_meta.update(decision.vlan_meta)
-    await audit_service.log(
+    return AuditLog(
         actor=f"guest@{client_ip}",
         action="guest.authorize",
         outcome="success",

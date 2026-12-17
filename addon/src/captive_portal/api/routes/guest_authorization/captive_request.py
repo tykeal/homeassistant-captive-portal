@@ -20,6 +20,7 @@ from captive_portal.controllers.tp_omada.base_client import (
 )
 from captive_portal.controllers.tp_omada.dependencies import build_omada_adapter
 from captive_portal.models.access_grant import AccessGrant
+from captive_portal.models.audit_log import AuditLog
 from captive_portal.services.captive_attempt_service import (
     CONTROLLER_TIMEOUT_SECONDS,
     ActiveBooking,
@@ -125,7 +126,9 @@ class CaptiveRequest:
         except (LeaseBusy, SQLAlchemyError, TimeoutError) as exc:
             raise _reservation_error(exc) from exc
 
-    async def complete(self, grant: AccessGrant, params: GuestOmadaParams) -> AccessGrant:
+    async def complete(
+        self, grant: AccessGrant, params: GuestOmadaParams, *, success_audit: AuditLog
+    ) -> AccessGrant:
         """Dispatch once outside SQLite and commit only a positively confirmed result."""
         monitor, runtime = self.monitor, self.snapshot
         assert monitor is not None and runtime is not None
@@ -142,6 +145,7 @@ class CaptiveRequest:
                 service.finalize,
                 grant,
                 controller_grant_id=controller_id,
+                success_audit=success_audit,
                 guest_evidence=(runtime.revision, runtime.generation) if monitor.publish else None,
                 can_confirm=lambda: monitor.is_current(runtime),
                 cancelled=cancelled.is_set,

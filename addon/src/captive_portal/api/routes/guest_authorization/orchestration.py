@@ -15,7 +15,6 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session
 
 from captive_portal.controllers.tp_omada.adapter_protocol import OmadaControllerAdapter
-from captive_portal.models.access_grant import AccessGrant
 from captive_portal.models.portal_config import PortalConfig
 from captive_portal.security.hmac_csrf import HMACCSRFProtection
 from captive_portal.security.rate_limiter import RateLimiter
@@ -33,7 +32,7 @@ from .context import (
     GuestDecisionContext,
     GuestOmadaParams,
     audit_controller_failure,
-    audit_success,
+    build_success_audit,
     enforce_rate_limit,
     extract_authorization_mac,
     resolve_client_ip,
@@ -111,17 +110,25 @@ async def _process_authorization(
         flow_context.vlan_meta = decision.vlan_meta
         flow_context.grant = decision.grant
         dependencies.session.rollback()
-        grant = await _finalize_controller_authorization(attempt, decision, omada_params)
+        grant = await attempt.complete(
+            decision.grant,
+            omada_params,
+            success_audit=build_success_audit(
+                request=request,
+                client_ip=flow_context.client_ip,
+                mac_address=cast(str, flow_context.mac_address),
+                decision=decision,
+            ),
+        )
     except CaptiveRequestError as exc:
         await _raise_controller_failure(request, dependencies, flow_context, exc)
-    return await _complete_success(
-        request=request,
-        omada_params=omada_params,
-        dependencies=dependencies,
-        flow_context=flow_context,
-        decision=decision,
-        grant=grant,
+    dependencies.rate_limiter.clear(flow_context.client_ip)
+    redirect_dest = safe_redirect_destination(
+        request,
+        omada_params.continue_url,
+        dependencies.redirect_validator,
     )
+    return success_redirect(redirect_dest, grant.id)
 
 
 async def _prepare_authorization_flow(
@@ -224,17 +231,6 @@ async def _dispatch_authorization_decision(
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid code type")
 
 
-async def _finalize_controller_authorization(
-    attempt: CaptiveRequest,
-    decision: AuthorizationDecisionResult,
-    omada_params: GuestOmadaParams,
-) -> AccessGrant:
-    """Finalize a positively confirmed lease before any success response or audit."""
-    grant = await attempt.complete(decision.grant, omada_params)
-    decision.grant = grant
-    return grant
-
-
 def _log_controller_start(
     request: Request,
     adapter: OmadaControllerAdapter | None,
@@ -268,32 +264,3 @@ async def _raise_controller_failure(
     except SQLAlchemyError:
         _logger.warning("Could not audit captive failure: %s", failure.reason)
     raise HTTPException(status_code=failure.status_code, detail=str(failure)) from failure
-
-
-async def _complete_success(
-    *,
-    request: Request,
-    omada_params: GuestOmadaParams,
-    dependencies: GuestAuthorizationDependencies,
-    flow_context: GuestAuthorizationContext,
-    decision: AuthorizationDecisionResult,
-    grant: AccessGrant,
-) -> RedirectResponse:
-    """Audit successful authorization and build the success redirect."""
-    dependencies.rate_limiter.clear(flow_context.client_ip)
-    try:
-        await audit_success(
-            audit_service=dependencies.audit_service,
-            request=request,
-            client_ip=flow_context.client_ip,
-            mac_address=cast(str, flow_context.mac_address),
-            decision=decision,
-        )
-    except SQLAlchemyError:
-        _logger.warning("Could not audit committed captive authorization")
-    redirect_dest = safe_redirect_destination(
-        request,
-        omada_params.continue_url,
-        dependencies.redirect_validator,
-    )
-    return success_redirect(redirect_dest, grant.id)

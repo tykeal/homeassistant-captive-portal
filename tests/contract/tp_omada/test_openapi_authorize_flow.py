@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -11,7 +12,10 @@ import httpx
 import pytest
 
 from captive_portal.controllers.tp_omada.authorization_reply import require_authorization
-from captive_portal.controllers.tp_omada.base_client import OmadaClientError
+from captive_portal.controllers.tp_omada.base_client import (
+    OmadaAuthenticationError,
+    OmadaClientError,
+)
 from captive_portal.controllers.tp_omada.openapi_adapter import OmadaOpenApiAdapter
 from captive_portal.controllers.tp_omada.openapi_client import OpenApiClient
 
@@ -171,3 +175,23 @@ async def test_openapi_forbidden_write_discards_token_only_for_next_attempt(
     assert tokens == 1
     assert await client.post_authorization("/authorize") == {"errorCode": 0}
     assert writes == ["AccessToken=token-1", "AccessToken=token-2"]
+
+
+@pytest.mark.contract
+@pytest.mark.asyncio
+@pytest.mark.parametrize("malformed", [None, {"errorCode": 0, "result": None}])
+async def test_openapi_bad_token_envelope_allows_later_recovery(malformed: object) -> None:
+    """Classify malformed token replies without corrupting the cache."""
+    replies = iter((malformed, {"errorCode": 0, "result": {"accessToken": "ready"}}))
+    client = OpenApiClient(
+        base_url="https://controller.example.test",
+        controller_id="0123456789ab",
+        client_id="id",
+        client_secret="secret",
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, content=json.dumps(next(replies)))
+        ),
+    )
+    with pytest.raises(OmadaAuthenticationError):
+        await client.get_access_token()
+    assert await client.get_access_token() == "ready"

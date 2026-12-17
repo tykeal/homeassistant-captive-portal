@@ -9,6 +9,7 @@ adapter instances.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
@@ -23,16 +24,19 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlalchemy.engine import Connection, Engine
 from sqlmodel import Session, create_engine
+from starlette.datastructures import State
 
 from captive_portal.api.routes import omada_settings_ui
-from captive_portal.api.routes.omada_settings_helpers import OmadaFormData
+from captive_portal.api.routes.omada_settings_helpers import AdminOmadaProbe, OmadaFormData
 from captive_portal.config.settings import AppSettings
 from captive_portal.controllers.tp_omada.dependencies import get_omada_adapter
 from captive_portal.models.admin_user import AdminRole, AdminUser
+from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.persistence.database import init_db
 from captive_portal.persistence.omada_reload_repository import read_settings
 from captive_portal.security.password_hashing import hash_password
 from captive_portal.services.config_migration import _migrate_omada_settings
+from captive_portal.services.guest_omada_monitor import GuestOmadaMonitor
 
 from .conftest import extract_csrf_token
 from .omada_reload_harness import Listener, listeners
@@ -50,6 +54,62 @@ async def _submit_guest_form(listener: Listener) -> None:
         },
     )
     assert response.status_code == 410
+
+
+@pytest.mark.asyncio
+async def test_admin_probe_does_not_publish_during_database_drain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the request session out of the worker and discard its late result."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'probe-shutdown.sqlite'}")
+    init_db(engine)
+    monitor = GuestOmadaMonitor(engine, publish=False)
+    state = State({"captive_omada": monitor, "omada_admin_probe": (0, "Not run", None)})
+    entered, drain_started = asyncio.Event(), asyncio.Event()
+    release = Event()
+    loop = asyncio.get_running_loop()
+    real_publish = omada_settings_ui._publish_admin_probe
+
+    async def probe(*_args: object) -> AdminOmadaProbe:
+        """Supply a completed result without accessing the controller."""
+        return AdminOmadaProbe(None, "Successful")
+
+    with Session(engine) as request_session:
+
+        def held_publish(session: Session, *args: Any) -> bool:
+            """Pause the owned operation before obtaining its SQLite lock."""
+            assert session is not request_session
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(5)
+            return real_publish(session, *args)
+
+        async def drain() -> None:
+            """Signal that the shutdown waiter has started."""
+            drain_started.set()
+            await monitor.drain_database()
+
+        monkeypatch.setattr(omada_settings_ui, "rebuild_runtime_after_save", probe)
+        monkeypatch.setattr(omada_settings_ui, "_publish_admin_probe", held_publish)
+        request_session.add(OmadaConfig(settings_revision=1))
+        request_session.commit()
+        publish = asyncio.create_task(
+            omada_settings_ui._rebuild_runtime_after_save(
+                OmadaConfig(settings_revision=1), state, request_session
+            )
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            monitor.begin_shutdown()
+            shutdown = asyncio.create_task(drain())
+            await asyncio.wait_for(drain_started.wait(), 3)
+            assert not shutdown.done()
+        finally:
+            release.set()
+            await publish
+            await monitor.drain_database()
+            engine.dispose()
+        await shutdown
+    assert state.omada_admin_probe == (0, "Not run", None)
 
 
 @pytest.mark.asyncio

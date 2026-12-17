@@ -73,7 +73,16 @@ def publish_guest_status(
 ) -> bool:
     """Replace guest evidence iff the saved revision and observed token still match."""
     with Session(engine) as session:
-        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        # A file-backed rollback journal can wait on readers at COMMIT.
+        # A shared memory database instead obtains table locks at flush;
+        # EXCLUSIVE would needlessly lock its schema and block readiness.
+        file_backed = (
+            engine.url.database not in {None, "", ":memory:"}
+            and engine.url.query.get("mode") != "memory"
+        )
+        session.connection().exec_driver_sql(
+            "BEGIN EXCLUSIVE" if can_publish is not None and file_backed else "BEGIN IMMEDIATE"
+        )
         config = session.get(OmadaConfig, 1)
         prior = session.get(OmadaGuestStatus, 1)
         revision = config.settings_revision if config is not None else 0

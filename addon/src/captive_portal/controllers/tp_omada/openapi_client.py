@@ -171,14 +171,18 @@ class OpenApiClient:
             OmadaAuthenticationError: If the token response is invalid.
         """
         try:
-            data: dict[str, Any] = response.json()
+            data: object = response.json()
         except ValueError as exc:
             raise OmadaAuthenticationError("OpenAPI token response was not valid JSON") from exc
+        if not isinstance(data, dict):
+            raise OmadaAuthenticationError("OpenAPI token response was not a JSON object")
         if data.get("errorCode") != 0:
             raise OmadaAuthenticationError(
                 f"OpenAPI token request failed with errorCode {data.get('errorCode')}"
             )
         result = data.get("result", {})
+        if not isinstance(result, dict):
+            raise OmadaAuthenticationError("OpenAPI token response had invalid result")
         access_token = result.get("accessToken")
         if not isinstance(access_token, str) or not access_token:
             raise OmadaAuthenticationError("OpenAPI token response omitted access token")

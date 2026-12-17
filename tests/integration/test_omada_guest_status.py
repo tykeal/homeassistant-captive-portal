@@ -239,12 +239,12 @@ async def test_admin_settings_read_failure_never_renders_applied_or_defaults_for
 ) -> None:
     """Fail closed without exposing driver information or replacing unknown settings."""
 
-    def broken(_engine: Any) -> None:
+    async def broken() -> None:
         """Fail the coherent configuration and report read."""
         raise OperationalError("SELECT secret", {}, RuntimeError("private-database-message"))
 
-    monkeypatch.setattr(omada_settings_ui, "read_settings", broken)
     async with listeners(tmp_path / "unavailable.sqlite") as (ingress, _guest):
+        monkeypatch.setattr(ingress.app.state.captive_omada, "read_current_settings", broken)
         await _login(ingress)
         response = await ingress.client.get(_SETTINGS)
         assert response.status_code == 200

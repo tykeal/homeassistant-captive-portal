@@ -7,6 +7,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -80,7 +81,9 @@ class GuestOmadaMonitor:
         """Track the worker even if its async caller is timed out or cancelled."""
         if self._stopping:
             raise TimeoutError("Omada monitor is stopping")
-        future = asyncio.get_running_loop().run_in_executor(None, partial(call, *args, **kwargs))
+        future = asyncio.get_running_loop().run_in_executor(
+            None, copy_context().run, partial(call, *args, **kwargs)
+        )
         self._pending_db.add(future)
         future.add_done_callback(self._db_finished)
         return future
@@ -115,6 +118,11 @@ class GuestOmadaMonitor:
         self._stopping = True
         self.snapshot = None
 
+    @property
+    def stopping(self) -> bool:
+        """Report whether listener-owned work can still publish results."""
+        return self._stopping
+
     async def drain_database(self) -> None:
         """Wait for submitted SQLite operations to release their connections."""
         await asyncio.gather(*self._pending_db, return_exceptions=True)
@@ -125,6 +133,10 @@ class GuestOmadaMonitor:
             await self.poll()
             remaining = self._next_check - self._monotonic()
             await asyncio.sleep(max(0, min(2, remaining)))
+
+    async def read_current_settings(self) -> tuple[OmadaConfig, OmadaGuestStatus | None]:
+        """Read a coherent settings snapshot with listener-owned database work."""
+        return await self._db(read_settings, self.engine)
 
     async def poll(self) -> None:
         """Check the latest revision and install only a report that survives cutover."""
@@ -149,7 +161,13 @@ class GuestOmadaMonitor:
     async def _refresh(self, config: OmadaConfig, prior: OmadaGuestStatus | None) -> None:
         """Publish matching guest evidence or check the local ingress revision."""
         epoch = self._invalidation
-        runtime = await self._check(config) if config.intent == "enabled" else None
+        try:
+            runtime = await self._check(config) if config.intent == "enabled" else None
+        except Exception as exc:  # noqa: BLE001 - isolate the external check from the watcher
+            # A broken controller reply must not kill the watcher. Cancellation
+            # still propagates, and no controller response content is logged.
+            logger.warning("Omada runtime check failed (%s)", type(exc).__name__)
+            runtime = None
         if self._stopping or epoch != self._invalidation:
             return
         checked = self._monotonic()

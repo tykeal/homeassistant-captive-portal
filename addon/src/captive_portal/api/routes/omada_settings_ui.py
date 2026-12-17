@@ -10,10 +10,11 @@ as the existing portal-settings page.
 from __future__ import annotations
 
 import logging
-from asyncio import to_thread
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 from typing import Annotated, Any, cast
 from urllib.parse import quote_plus
 from uuid import UUID
@@ -61,6 +62,7 @@ from captive_portal.security.credential_encryption import (
 from captive_portal.security.csrf import CSRFProtection, get_csrf_protection
 from captive_portal.security.session_middleware import require_admin
 from captive_portal.services.audit_service import AuditService
+from captive_portal.services.guest_omada_monitor import GuestOmadaMonitor
 
 __all__ = [
     "_client_secret_changed_for_audit",
@@ -179,13 +181,17 @@ def _settings_error_redirect(root: str, message: str) -> RedirectResponse:
 
 
 def _publish_admin_probe(
-    session: Session, app_state: Any, revision: int, probe: AdminOmadaProbe
+    session: Session,
+    app_state: Any,
+    revision: int,
+    probe: AdminOmadaProbe,
+    can_publish: Callable[[], bool],
 ) -> bool:
     """Install a tested candidate only while the saved revision is still current."""
     try:
         session.connection().exec_driver_sql("BEGIN IMMEDIATE")
         statement = select(OmadaConfig.settings_revision).where(OmadaConfig.id == 1)
-        if session.exec(statement).first() != revision:
+        if session.exec(statement).first() != revision or not can_publish():
             return False
         _set_runtime_omada_config(app_state, probe.runtime)
         app_state.omada_admin_probe = (revision, probe.status, probe.error)
@@ -202,15 +208,53 @@ async def _rebuild_runtime_after_save(
 ) -> None:
     """Probe outside SQLite, then fence publication against settings commits."""
     probe = await rebuild_runtime_after_save(config, _test_omada_connection)
-    await to_thread(_publish_admin_probe, session, app_state, config.settings_revision, probe)
+    cancelled = Event()
+    monitor: GuestOmadaMonitor | None = getattr(app_state, "captive_omada", None)
+    engine = cast(Engine, session.get_bind())
+
+    def can_publish() -> bool:
+        """Reject probe results abandoned while waiting for the writer lock."""
+        return not cancelled.is_set() and (monitor is None or not monitor.stopping)
+
+    def publish() -> None:
+        """Own the whole transaction independently of the request session."""
+        with Session(engine) as worker:
+            _publish_admin_probe(worker, app_state, config.settings_revision, probe, can_publish)
+
+    if monitor is None:
+        publish()
+    else:
+        try:
+            await monitor.write_attempt(cancelled.set, publish)
+        except TimeoutError as exc:
+            logger.warning("Admin probe publication did not complete (%s)", type(exc).__name__)
+
+
+async def _save_settings_form(session: Session, app_state: Any, form: OmadaFormData) -> OmadaConfig:
+    """Keep accepted saves independent of request cancellation and engine teardown."""
+    engine = cast(Engine, session.get_bind())
+    session.rollback()
+
+    def save() -> OmadaConfig:
+        """The worker, not the request, owns this database session."""
+        with Session(engine) as worker:
+            return _save_form(worker, form)
+
+    monitor: GuestOmadaMonitor | None = getattr(app_state, "captive_omada", None)
+    return save() if monitor is None else await monitor.write_attempt(None, save)
 
 
 async def _settings_page_state(session: Session, app_state: Any) -> dict[str, Any]:
     """Read settings and guest evidence together and label matching admin evidence."""
     try:
-        config, report = await to_thread(read_settings, cast(Engine, session.get_bind()))
+        engine = cast(Engine, session.get_bind())
+        monitor: GuestOmadaMonitor | None = getattr(app_state, "captive_omada", None)
+        if monitor is None:
+            config, report = read_settings(engine)
+        else:
+            config, report = await monitor.read_current_settings()
         guest_status = guest_display_state(config, report, datetime.now(UTC))
-    except (SQLAlchemyError, ValueError):
+    except (SQLAlchemyError, TimeoutError, ValueError):
         logger.warning("Could not read Omada settings and guest status")
         return {"config": OmadaConfig(), "guest_status": "unavailable", "admin_status": "Not run"}
 
@@ -335,9 +379,11 @@ async def update_omada_settings(
         verify_ssl=verify_ssl == "true",
     )
     try:
-        config = await to_thread(_save_form, session, form)
+        config = await _save_settings_form(session, request.app.state, form)
     except _InvalidSettingsForm as exc:
         return _settings_error_redirect(root, str(exc))
+    except TimeoutError:
+        return _settings_error_redirect(root, "Omada settings could not be saved. Try again.")
 
     await _rebuild_runtime_after_save(config, request.app.state, session)
 

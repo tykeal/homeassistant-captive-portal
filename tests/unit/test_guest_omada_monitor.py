@@ -152,8 +152,9 @@ async def test_stable_save_converges_behind_full_budget_old_cycle(tmp_path: Path
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("publish", [False, True])
+@pytest.mark.parametrize("unexpected_failure", [False, True])
 async def test_checked_runtime_freshness_and_same_revision_fallback(
-    tmp_path: Path, publish: bool
+    tmp_path: Path, publish: bool, unexpected_failure: bool
 ) -> None:
     """Recheck without traffic, rotate on fallback, and reject expired snapshots."""
     from captive_portal.services.guest_omada_monitor import GuestOmadaMonitor
@@ -170,6 +171,8 @@ async def test_checked_runtime_freshness_and_same_revision_fallback(
         nonlocal calls
         calls += 1
         if not available:
+            if unexpected_failure:
+                raise RuntimeError("private controller details")
             return None
         return OmadaRuntimeConfig(
             selected_backend="openapi" if preferred else "legacy",
@@ -212,6 +215,9 @@ async def test_checked_runtime_freshness_and_same_revision_fallback(
         available = False
         await monitor.poll()
         assert monitor.snapshot is None
+        if publish:
+            _, report = read_settings(engine)
+            assert report is not None and report.state == "unavailable"
         available = preferred = True
         elapsed = 21
         await monitor.poll()

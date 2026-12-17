@@ -10,6 +10,7 @@ from threading import Event
 from typing import Any
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
@@ -512,23 +513,23 @@ async def test_captive_failures_keep_accounting_and_audit_truthful(
 
 
 @pytest.mark.asyncio
-async def test_failed_success_audit_does_not_turn_committed_access_into_retry(
+async def test_failed_success_audit_cannot_leave_unaudited_active_access(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Keep the success result after a durable positive acknowledgment and commit."""
+    """Keep confirmation, grant, voucher use and success audit in one transaction."""
 
     async def authorize(_adapter: OmadaLegacyAdapter, **_kwargs: object) -> dict[str, str]:
         """A real positive outcome is represented by the adapter's active status."""
         return {"grant_id": "confirmed", "status": "active"}
 
-    async def unavailable(*_args: object, **_kwargs: object) -> None:
-        """Fail only the audit after the voucher and grant have committed."""
-        raise OperationalError("private-audit-sql", {}, RuntimeError("private-db-error"))
+    def reject_success(session: Session, *_args: object) -> None:
+        """Fail the success audit insert, but allow the separate failure audit."""
+        if any(isinstance(row, AuditLog) and row.outcome == "success" for row in session.new):
+            raise OperationalError("private-audit-sql", {}, RuntimeError("private-db-error"))
 
     monkeypatch.setattr(module, "build_checked_omada_config", _probe)
     monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
     monkeypatch.setattr(OmadaLegacyAdapter, "authorize", authorize)
-    monkeypatch.setattr(AuditService, "log", unavailable)
     codes = ("AUDIT001", "AUDIT002")
     async with listeners(tmp_path / "captive-audit.sqlite") as (ingress, guest):
         engine = ingress.app.state.db_engine
@@ -536,9 +537,12 @@ async def test_failed_success_audit_does_not_turn_committed_access_into_retry(
             assert save_settings(session, _enable) is not None
             _seed_codes(session, codes)
         await guest.app.state.captive_omada.poll()
+        event.listen(Session, "before_flush", reject_success)
+        try:
+            assert await _submit_code(guest, "POST", codes[0]) == 502
+            _assert_unconsumed(engine, codes[0])
+            assert _report_state(engine) == "applied"
+            _assert_audit(engine, "captive_finalize_failed")
+        finally:
+            event.remove(Session, "before_flush", reject_success)
         assert await _submit_code(guest, "POST", codes[0]) == 303
-        with Session(engine) as session:
-            voucher = session.get(Voucher, codes[0])
-            assert voucher is not None and voucher.redeemed_count == 1
-            assert session.exec(select(AccessGrant)).one().status == GrantStatus.ACTIVE
-        _assert_audit(engine, None)
