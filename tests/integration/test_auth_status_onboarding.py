@@ -78,7 +78,7 @@ class TestFirstRunOnboardingFlow:
             "/api/admin/auth/bootstrap",
             json={
                 "username": "newadmin",
-                "password": "SecureP@ss123",
+                "password": "Suede mountain cabinet",
                 "email": "newadmin@example.com",
             },
         )
@@ -87,7 +87,7 @@ class TestFirstRunOnboardingFlow:
         # Login with new credentials
         login_resp = client.post(
             "/api/admin/auth/login",
-            json={"username": "newadmin", "password": "SecureP@ss123"},
+            json={"username": "newadmin", "password": "Suede mountain cabinet"},
         )
         assert login_resp.status_code == 200
         assert "session_id" in login_resp.cookies

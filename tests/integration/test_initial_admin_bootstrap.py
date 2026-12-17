@@ -4,6 +4,8 @@
 
 """Integration tests for initial admin bootstrap on first run."""
 
+import asyncio
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -11,6 +13,37 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from captive_portal.models.admin_user import AdminUser
+from captive_portal.models.audit_log import AuditLog
+from tests.integration.omada_reload_harness import listeners
+
+
+@pytest.mark.asyncio
+async def test_competing_bootstrap_requests_publish_one_active_account(tmp_path: Path) -> None:
+    """Two simultaneous setup requests cannot both become the first administrator."""
+    async with listeners(tmp_path / "bootstrap.sqlite") as (admin, _):
+        replies = await asyncio.gather(
+            *(
+                admin.client.post(
+                    "/api/admin/auth/bootstrap",
+                    json={
+                        "username": f"synthetic-{index}",
+                        "email": f"staff-{index}@example.com",
+                        "password": "suede mountain cabinet",
+                    },
+                )
+                for index in range(2)
+            )
+        )
+        assert sorted(reply.status_code for reply in replies) == [201, 409]
+        with Session(admin.app.state.db_engine) as db:
+            accounts = db.exec(select(AdminUser)).all()
+            events = db.exec(select(AuditLog).where(AuditLog.action == "admin.bootstrap")).all()
+            assert len(accounts) == 1 and accounts[0].active
+            assert {event.outcome for event in events} == {"success", "denied"}
+            success = next(event for event in events if event.outcome == "success")
+            assert (
+                success.target_id == str(accounts[0].id) and success.actor == accounts[0].username
+            )
 
 
 class TestInitialAdminBootstrap:
@@ -60,11 +93,10 @@ class TestInitialAdminBootstrap:
         assert response.status_code == 409  # Conflict
         assert "already exists" in response.json().get("detail", "").lower()
 
-    @pytest.mark.skip(reason="Password validation not yet implemented - Phase 4")
     def test_bootstrap_requires_strong_password(
         self, client: TestClient, empty_admin_table: Any
     ) -> None:
-        """Bootstrap should require strong password."""
+        """An invalid password does not prevent retry with a valid passphrase."""
         # Weak password
         response = client.post(
             "/api/admin/auth/bootstrap",
@@ -76,6 +108,15 @@ class TestInitialAdminBootstrap:
         )
 
         assert response.status_code == 422
+        retry = client.post(
+            "/api/admin/auth/bootstrap",
+            json={
+                "username": "admin",
+                "password": "suede mountain cabinet",
+                "email": "admin@example.com",
+            },
+        )
+        assert retry.status_code == 201
 
     def test_bootstrap_requires_valid_email(
         self, client: TestClient, empty_admin_table: Any

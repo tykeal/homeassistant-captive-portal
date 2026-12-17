@@ -15,16 +15,22 @@ from typing import Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from captive_portal.models.admin_user import AdminRole, AdminUser
+from captive_portal.api.routes.account_boundary import (
+    AccountEmail,
+    AccountRoute,
+    AccountUsername,
+    account_engine,
+    account_security,
+)
+from captive_portal.models.admin_user import AdminUser
 from captive_portal.persistence.database import get_session
 from captive_portal.security.csrf import CSRFProtection, get_csrf_protection
-from captive_portal.security.password_hashing import hash_password, verify_password
-from captive_portal.services.audit_service import AuditService
+from captive_portal.services.admin_account_service import bootstrap_account, sign_in
 
-router = APIRouter(prefix="/api/admin/auth", tags=["admin-auth"])
+router = APIRouter(prefix="/api/admin/auth", tags=["admin-auth"], route_class=AccountRoute)
 
 
 class AuthStatusResponse(BaseModel):
@@ -69,9 +75,9 @@ class LoginResponse(BaseModel):
 class BootstrapRequest(BaseModel):
     """Bootstrap initial admin request."""
 
-    username: str
+    username: AccountUsername
     password: str
-    email: EmailStr
+    email: AccountEmail
 
 
 class BootstrapResponse(BaseModel):
@@ -89,7 +95,6 @@ async def login(
     request: Request,
     response: Response,
     login_data: LoginRequest,
-    db: Session = Depends(get_session),
     csrf: CSRFProtection = Depends(get_csrf_protection),
 ) -> LoginResponse:
     """
@@ -97,31 +102,17 @@ async def login(
 
     Validates credentials and creates session cookie.
     """
-    audit_service = AuditService(db)
-    stmt: Any = select(AdminUser).where(AdminUser.username == login_data.username)
-    admin = cast(AdminUser | None, db.exec(stmt).first())
-
-    if not admin or not verify_password(login_data.password, admin.password_hash):
-        await audit_service.log(
-            actor=login_data.username,
-            action="admin.login",
-            target_type="session",
-            target_id=None,
-            outcome="failure",
-            meta={"reason": "invalid_credentials"},
-        )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid username or password",
-        )
-
-    # Use shared session store from app state
     session_config = request.app.state.session_config
-    session_store = request.app.state.session_store
-    ip_address = request.client.host if request.client else None
-    user_agent = request.headers.get("User-Agent")
-
-    session_id = session_store.create(admin.id, session_config, ip_address, user_agent)
+    csrf_token = csrf.generate_token()
+    csrf.set_csrf_cookie(response, csrf_token)
+    admin, session_id = await sign_in(
+        account_engine(request),
+        account_security(request),
+        request.app.state.session_store,
+        session_config,
+        login_data.username,
+        login_data.password,
+    )
     response.set_cookie(
         key=session_config.cookie_name,
         value=session_id,
@@ -129,18 +120,6 @@ async def login(
         secure=session_config.cookie_secure,
         samesite=session_config.cookie_samesite,
         max_age=session_config.max_hours * 3600,
-    )
-
-    csrf_token = csrf.generate_token()
-    csrf.set_csrf_cookie(response, csrf_token)
-
-    await audit_service.log(
-        actor=admin.username,
-        action="admin.login",
-        target_type="session",
-        target_id=session_id,
-        outcome="success",
-        meta={"ip_address": ip_address},
     )
 
     return LoginResponse(
@@ -182,8 +161,8 @@ async def logout(
 
 @router.post("/bootstrap", response_model=BootstrapResponse, status_code=status.HTTP_201_CREATED)
 async def bootstrap_admin(
+    request: Request,
     bootstrap_req: BootstrapRequest,
-    db: Session = Depends(get_session),
 ) -> BootstrapResponse:
     """
     Bootstrap initial admin account (first-run only).
@@ -191,26 +170,13 @@ async def bootstrap_admin(
     Creates the first admin user if no admins exist.
     Subsequent calls will be rejected.
     """
-    stmt: Any = select(AdminUser)
-    existing_admins = cast(AdminUser | None, db.exec(stmt).first())
-
-    if existing_admins:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Admin account already exists. Bootstrap is only allowed for initial setup.",
-        )
-
-    password_hash = hash_password(bootstrap_req.password)
-    admin = AdminUser(
-        username=bootstrap_req.username,
-        password_hash=password_hash,
-        email=bootstrap_req.email,
-        role=AdminRole.ADMIN,
+    admin = await bootstrap_account(
+        account_engine(request),
+        account_security(request),
+        bootstrap_req.username,
+        bootstrap_req.email,
+        bootstrap_req.password,
     )
-
-    db.add(admin)
-    db.commit()
-    db.refresh(admin)
 
     return BootstrapResponse(
         success=True,

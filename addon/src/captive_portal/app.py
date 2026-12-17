@@ -33,6 +33,7 @@ from captive_portal.security.session_middleware import (
     SessionMiddleware,
     StaffPrincipal,
 )
+from captive_portal.services.admin_account_service import AccountSecurity
 from captive_portal.services.guest_omada_monitor import supervise_captive_omada
 from captive_portal.web.middleware.security_headers import SecurityHeadersMiddleware
 
@@ -267,6 +268,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     # Store both in app state for access by routes
     app.state.session_config = session_config
     app.state.session_store = session_store
+    app.state.account_security = AccountSecurity()
 
     # Store debug toggle in app state for guest portal routes
     app.state.debug_guest_portal = settings.debug_guest_portal
