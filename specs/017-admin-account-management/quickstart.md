@@ -40,11 +40,19 @@ acceptance, verify green CI **for the exact revision being exercised**.
 Record both revision SHAs and use the same hardware, controller/network,
 configuration, seeded workload, trial count and observation method.
 
+Run the automated T001/T002 baseline before starting implementation in
+task order. Only the physical Omada baseline may be recorded later, as
+part of T034 alongside the final measurement. Its fixed baseline is
+[`67f0c6504785ba3c7d10217a6e085142945494a0`](https://github.com/tykeal/homeassistant-captive-portal/commit/67f0c6504785ba3c7d10217a6e085142945494a0);
+check out that exact commit, not a moving branch. Record the evidence
+for both revisions before merge, including green CI on each exact
+revision before its manual run.
+
 | Gate | Procedure on both revisions |
 |---|---|
 | Voucher ≤800 ms p95 | Run `tests/performance/test_captive_post_latency.py`: successful `/guest/authorize` voucher batches at 50 concurrent, with distinct valid codes/devices, warmed listeners and shared file SQLite. |
 | Grants ≤1,500 ms p95 | Qualify `tests/performance/test_admin_list_scaling.py` with the real admin listener and signed-in session. Time `/api/grants/?limit=500`; require exactly 500 returned rows, excluding sign-in and assertions from timing. Do not use a bypass fixture or `/grants` placeholder. |
-| Controller ≤25 s | On the real guest listener and a healthy test Omada controller, repeat `/guest/authorize` voucher submissions with fresh valid codes and initially unauthorized test devices. Measure from submission to positive controller-side confirmation of authorization for that device, not the HTTP response. Missing or failed confirmation fails the gate; every trial must confirm within 25 s. |
+| Controller ≤25 s | On the real guest listener and the same healthy physical Omada controller and test hardware, repeat `/guest/authorize` voucher submissions with fresh valid codes and initially unauthorized test devices using the same workload on both revisions. Measure from submission to positive controller-side confirmation for that device, not the HTTP response. Missing or failed confirmation fails the gate; every trial must confirm within 25 s. No simulated or mocked controller may substitute. |
 
 Record comparable results for all three workloads. A threshold miss or
 regression against baseline blocks merge. On the final revision also

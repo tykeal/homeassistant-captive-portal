@@ -17,8 +17,9 @@ and callable signatures needed to run the test; use inert placeholders, not
 working behavior. Record the expected assertion-level failure before adding
 the behavior; fixture errors, import failures and skips do not count as Red.
 Keep tests and the matching Green change in the same implementation commit;
-rerun the tests and refactor only with them green. Existing behavior and performance
-baselines should pass before changes, not be made to fail artificially.
+rerun the tests and refactor only with them green. Existing behavior and
+automated performance baselines should pass before changes, not be made
+to fail artificially. The physical Omada baseline is governed by T002/T034.
 Use disposable data, synthetic secrets and real admin-listener tests in
 addition to unit tests. Do not exercise live installations or reproduce
 exploits. `[P]` identifies disjoint work after its stated prerequisites.
@@ -26,7 +27,7 @@ exploits. `[P]` identifies disjoint work after its stated prerequisites.
 ## Phase 1: Setup
 
 - [ ] T001 Run the locked dev setup and baseline commands in `specs/017-admin-account-management/quickstart.md` against `addon/pyproject.toml` and `addon/uv.lock`; record results and the existing coverage threshold without modifying dependencies.
-- [ ] T002 Record fresh/legacy SQLite and active-role reference behavior using `tests/integration/test_initial_admin_bootstrap.py`, `tests/integration/test_admin_grants_page.py` and `docs/permissions_matrix.md`. Record voucher, 500-grant and confirmed controller authorization baselines using the shared [performance procedure](quickstart.md#performance-baseline-and-final-gate-t002-and-t034); require green CI on the baseline revision before manual work.
+- [ ] T002 Record fresh/legacy SQLite and active-role reference behavior using `tests/integration/test_initial_admin_bootstrap.py`, `tests/integration/test_admin_grants_page.py` and `docs/permissions_matrix.md`. Record the automated voucher and 500-grant baselines using the shared [performance procedure](quickstart.md#performance-baseline-and-final-gate-t002-and-t034). Once the automated setup baseline passes, proceed in task order; only the physical Omada baseline may wait until T034. Use the fixed pre-implementation revision in the procedure for that measurement.
 
 ## Phase 2: Foundational — shared by all stories
 
@@ -126,7 +127,7 @@ checks verify the existing writer/audit protections before final validation.
 
 ## Final Phase: Polish and cross-cutting validation
 
-- [ ] T034 After T036 and green CI on the measured revision, repeat T002's [performance procedure](quickstart.md#performance-baseline-and-final-gate-t002-and-t034) with the same workloads and compare all three results. Block merge on a threshold miss or regression. Verify live-hit lookup count in `tests/unit/security/test_session_middleware.py` and record Argon2 worker memory/latency.
+- [ ] T034 After T036 and green CI on the final revision, rerun the voucher and 500-grant checks from T002. Run the [physical Omada procedure](quickstart.md#performance-baseline-and-final-gate-t002-and-t034) on the final revision and, if not yet measured, the pinned baseline revision. Require green CI on each exact revision before measuring it manually. Block merge if either physical result is missing, any threshold is missed, or any result regresses. Verify live-hit lookup count in `tests/unit/security/test_session_middleware.py` and record Argon2 worker memory/latency.
 - [ ] T035 [P] Validate generated OpenAPI against `specs/017-admin-account-management/contracts/admin-accounts.md` via `tests/contract/test_admin_accounts_contract.py` and `tests/contract/test_admin_password_contract.py`. Update `docs/admin_ui_walkthrough.md`, `docs/quickstart.md` and `RELEASE_NOTES.md` for explicit creation roles, allowed PATCH fields, bootstrap/creation policy, session revocation, and the legacy credential envelope and rollout/recovery guidance before release; do not change unrelated API contracts.
 - [ ] T036 Run the locked ruff, mypy and pytest coverage commands in `specs/017-admin-account-management/quickstart.md`; get green CI via `.github/workflows/build-test.yaml` and `.github/workflows/type-check.yaml`. Review attempt budgets and worker bounds, authorization/CSRF, audit rollback and redaction, upgrade and concurrent last-admin evidence before approving the implementation.
 - [ ] T037 After green CI, execute `specs/017-admin-account-management/quickstart.md` manual acceptance on fresh and upgraded Home Assistant ingress plus standalone; verify unchanged guest and per-active-role permissions. Record sanitized results showing at least 4/5 unassisted staff rotate and sign back in within two minutes and 4/5 admins discover Accounts, create and deactivate in under three minutes.
