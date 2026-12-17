@@ -109,10 +109,14 @@ rewrite. Keep the unused persistent `AdminSession` table out of runtime auth.
 
 Each checkpoint includes applicable contract tests and green CI. The
 [validation guide](quickstart.md) defines the same workload for baseline
-and final performance runs, gated on green CI before manual work. Before
-release, update generated OpenAPI/user documentation, bootstrap examples
-and release notes for the
-explicit role, edit shape, stricter creation policy and new revocation rules.
+and final performance runs, gated on green CI for the exact revision
+before manual work. Implementation may start in task order after the
+automated setup baseline passes. Only the physical Omada baseline may
+be deferred: measure the pinned pre-implementation revision and the
+final revision on physical hardware and pass the comparison before merge.
+Before release, update generated OpenAPI/user documentation, bootstrap
+examples and release notes for the explicit role, edit shape, stricter
+creation policy and new revocation rules.
 
 ## Complexity Tracking
 
