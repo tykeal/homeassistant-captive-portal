@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
 from typing import Any
+from uuid import UUID
 
 import pytest
 from sqlalchemy import event
@@ -86,6 +87,58 @@ async def test_busy_writer_returns_safe_unavailable_without_revoking(
         with Session(engine) as db:
             staff = db.get(AdminUser, ids["cedar"])
             assert staff is not None and staff.active and staff.session_generation == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_admitted_revocation_survives_missing_local_cleanup(
+    tmp_path: Path, cancel: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once committed, the generation fences old sessions even without local purging."""
+    roles = {"willow": AdminRole.ADMIN, "cedar": AdminRole.AUDITOR}
+    async with (
+        account_listener(tmp_path / "durable-revocation.sqlite", roles) as (admin, ids),
+        staff_client(admin, "willow") as willow,
+        staff_client(admin, "cedar") as cedar,
+    ):
+        state = admin.app.state
+        cookie = cedar.cookies["session_id"]
+        purges: list[UUID] = []
+        monkeypatch.setattr(state.session_store, "purge_account", purges.append)
+        loop = asyncio.get_running_loop()
+        committing = asyncio.Event()
+        resume = Event()
+
+        def pause(_conn: Any) -> None:
+            """Pause the already-admitted commit while it owns the finalization gate."""
+            loop.call_soon_threadsafe(committing.set)
+            assert resume.wait(5)
+
+        event.listen(state.db_engine, "commit", pause)
+        task = asyncio.create_task(
+            willow.patch(f"{ACCOUNTS}/{ids['cedar']}", json={"active": False})
+        )
+        try:
+            await asyncio.wait_for(committing.wait(), 3)
+            if cancel:
+                task.cancel()
+                await asyncio.sleep(0)
+        finally:
+            resume.set()
+            try:
+                if cancel:
+                    with pytest.raises(asyncio.CancelledError):
+                        await task
+                else:
+                    assert (await task).status_code == 200
+            finally:
+                event.remove(state.db_engine, "commit", pause)
+        assert purges == [ids["cedar"]]
+        assert state.session_store.get(cookie) is not None
+        assert (await cedar.get("/api/grants/")).status_code == 401
+        with Session(state.db_engine) as db:
+            staff = db.get(AdminUser, ids["cedar"])
+            assert staff is not None and not staff.active and staff.session_generation == 2
 
 
 @pytest.mark.asyncio
