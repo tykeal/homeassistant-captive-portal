@@ -238,8 +238,10 @@ class CaptiveRequest:
             if budget.expired() or loop.time() >= deadline:
                 raise TimeoutError
             return controller_id
+        except OmadaAuthenticationError as exc:
+            await monitor.invalidate(runtime)
+            raise CaptiveRequestError("omada_authentication_rejected") from exc
         except (
-            OmadaAuthenticationError,
             OmadaAuthorizationTransportError,
             OmadaRetryExhaustedError,
             TimeoutError,

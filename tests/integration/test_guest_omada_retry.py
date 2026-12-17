@@ -332,22 +332,24 @@ async def test_guest_confirmation_is_written_once_per_continuous_generation(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("on_wire", [False, True])
-async def test_only_dispatched_failure_keeps_cleanup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on_wire: bool
+@pytest.mark.parametrize("failure", ["login", "lost", "denied"])
+async def test_only_uncertain_dispatched_failure_keeps_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
-    """Login failure never fences the device; a lost on-wire reply retains the journal."""
+    """Definitive rejection never fences the device; a lost reply retains the journal."""
     writes = 0
 
     def controller(request: httpx.Request) -> httpx.Response:
-        """Lose the single authorization reply after dispatch."""
+        """Either reject authorization explicitly or lose its reply after dispatch."""
         nonlocal writes
         writes += 1
+        if failure == "denied":
+            return httpx.Response(401)
         raise httpx.ReadTimeout("reply lost", request=request)
 
     async def authenticate(client: OmadaClient) -> None:
         """Represent either a denied login or usable transport with no real network."""
-        if not on_wire:
+        if failure == "login":
             raise OmadaAuthenticationError("login failed")
         assert client._client is not None
         await client._client.aclose()
@@ -365,8 +367,10 @@ async def test_only_dispatched_failure_keeps_cleanup(
         assert await _submit_code(guest, "POST", "BOUNDARY1") == 502
         _assert_unconsumed(engine, "BOUNDARY1")
         with Session(engine) as session:
-            assert len(session.exec(select(CaptiveRevokeJob)).all()) == int(on_wire)
-    assert writes == int(on_wire)
+            assert len(session.exec(select(CaptiveRevokeJob)).all()) == int(failure == "lost")
+        _, report = read_settings(engine)
+        assert report is not None and report.state == "unavailable"
+    assert writes == int(failure != "login")
 
 
 @pytest.mark.asyncio
