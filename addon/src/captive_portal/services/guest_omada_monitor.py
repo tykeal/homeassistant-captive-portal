@@ -158,6 +158,7 @@ class GuestOmadaMonitor:
                 and prior.settings_revision == config.settings_revision
                 and prior.state == self._check_state(config, None)
             ):
+                self._next_check = start + 2
                 return
             await self._refresh(config, prior)
         except (SQLAlchemyError, TimeoutError, ValueError):

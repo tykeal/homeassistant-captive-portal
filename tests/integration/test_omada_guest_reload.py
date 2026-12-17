@@ -171,9 +171,13 @@ async def test_ingress_and_guest_recheck_separately_after_save(
         assert report is not None and report.state == "disabled"
         assert private.snapshot is None and local.snapshot is None
         generation = report.runtime_generation
+        private._monotonic = local._monotonic = lambda: 10.0
+        private._next_check = local._next_check = 9.0
         await private.poll()
+        await local.poll()
         _, settled = read_settings(guest.app.state.db_engine)
         assert settled is not None and settled.runtime_generation == generation
+        assert private._next_check == local._next_check == 12.0
 
 
 @pytest.mark.asyncio
