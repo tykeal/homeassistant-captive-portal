@@ -5,13 +5,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, Request, status
 from sqlmodel import Session
 
 from captive_portal.controllers.tp_omada.adapter_protocol import OmadaControllerAdapter
 from captive_portal.models.access_grant import AccessGrant
+from captive_portal.models.audit_log import AuditLog
 from captive_portal.models.portal_config import PortalConfig
 from captive_portal.security.rate_limiter import RateLimiter
 from captive_portal.services.audit_service import AuditService
@@ -24,6 +25,9 @@ from captive_portal.services.unified_code_service import (
 from captive_portal.utils.network_utils import get_client_ip
 
 from .mac_address import extract_mac_address
+
+if TYPE_CHECKING:
+    from .captive_request import CaptiveRequest
 
 
 @dataclass(slots=True)
@@ -117,7 +121,7 @@ class GuestAuthorizationDependencies:
     session: Session
     audit_service: AuditService
     portal_config: PortalConfig
-    omada_adapter: OmadaControllerAdapter | None
+    omada_adapter: OmadaControllerAdapter | None = None
 
 
 @dataclass(slots=True)
@@ -151,6 +155,7 @@ class GuestDecisionContext:
         client_ip: Resolved trusted-proxy-aware client IP address.
         mac_address: Validated and normalized MAC address.
         vid: Submitted VLAN identifier, if any.
+        captive_attempt: Captive admission and reservation for an eligible submission.
     """
 
     request: Request
@@ -158,6 +163,7 @@ class GuestDecisionContext:
     client_ip: str
     mac_address: str
     vid: str | None
+    captive_attempt: CaptiveRequest | None = None
 
 
 @dataclass(slots=True)
@@ -343,8 +349,8 @@ async def audit_controller_failure(
     request: Request,
     client_ip: str,
     mac_address: str,
-    grant: AccessGrant,
-    error_detail: str | None,
+    grant: AccessGrant | None,
+    reason: str,
 ) -> None:
     """Write the current audit entry for failed controller authorization.
 
@@ -354,41 +360,31 @@ async def audit_controller_failure(
         client_ip: Resolved client IP address.
         mac_address: Validated MAC address.
         grant: Grant that failed controller authorization.
-        error_detail: Diagnostic-only controller error text.
+        reason: Fixed reason code, never raw controller or database details.
     """
     await audit_service.log(
         actor=f"guest@{client_ip}",
         action="guest.authorize",
-        outcome="error",
+        outcome="denied" if reason == "duplicate_grant" else "error",
         target_type="access_grant",
-        target_id=str(grant.id),
+        target_id=str(grant.id) if grant is not None else None,
         meta={
             "client_ip": client_ip,
             "mac": mac_address,
             "user_agent": request.headers.get("User-Agent", "unknown"),
-            "error": "controller_authorization_failed",
-            "detail": error_detail,
+            "error": reason,
         },
     )
 
 
-async def audit_success(
+def build_success_audit(
     *,
-    audit_service: AuditService,
     request: Request,
     client_ip: str,
     mac_address: str,
     decision: AuthorizationDecisionResult,
-) -> None:
-    """Write the current successful authorization audit entry.
-
-    Args:
-        audit_service: Audit log writer.
-        request: Incoming FastAPI request.
-        client_ip: Resolved client IP address.
-        mac_address: Validated MAC address.
-        decision: Voucher or booking decision result.
-    """
+) -> AuditLog:
+    """Prepare an audit entry to persist only if finalization succeeds."""
     success_meta: dict[str, Any] = {
         "client_ip": client_ip,
         "mac": mac_address,
@@ -399,7 +395,7 @@ async def audit_success(
     }
     if decision.vlan_meta:
         success_meta.update(decision.vlan_meta)
-    await audit_service.log(
+    return AuditLog(
         actor=f"guest@{client_ip}",
         action="guest.authorize",
         outcome="success",

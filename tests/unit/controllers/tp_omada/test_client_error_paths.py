@@ -27,8 +27,8 @@ from captive_portal.controllers.tp_omada.openapi_adapter import (
 from captive_portal.controllers.tp_omada.openapi_client import (
     OpenApiClient,
     OpenApiTokenState,
-    _status_code_from_error_code,
 )
+from captive_portal.controllers.tp_omada.openapi_response import _status_code_from_error_code
 
 
 def _token_response(token: str = "token") -> httpx.Response:
@@ -189,7 +189,13 @@ async def test_openapi_auth_refresh_falls_back_to_client_credentials() -> None:
 
 
 @pytest.mark.asyncio
-async def test_openapi_request_json_body_and_invalid_json_response() -> None:
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [(b"not-json", "not valid JSON"), (b"[]", "Invalid OpenAPI response")],
+)
+async def test_openapi_request_json_body_and_invalid_json_response(
+    content: bytes, message: str
+) -> None:
     """POST sends JSON bodies and invalid response JSON raises client errors."""
     captured_content: list[bytes] = []
 
@@ -198,7 +204,7 @@ async def test_openapi_request_json_body_and_invalid_json_response() -> None:
         if request.url.path == "/openapi/authorize/token":
             return _token_response()
         captured_content.append(request.content)
-        return httpx.Response(200, content=b"not-json")
+        return httpx.Response(200, content=content)
 
     client = OpenApiClient(
         base_url="https://ctrl.test",
@@ -208,13 +214,16 @@ async def test_openapi_request_json_body_and_invalid_json_response() -> None:
         transport=httpx.MockTransport(handler),
     )
 
-    with pytest.raises(OmadaClientError, match="not valid JSON"):
+    with pytest.raises(OmadaClientError, match=message):
         await client.post("/openapi/v1/ctrl/sites/site/hotspot/clients/AA/auth", json_body={"x": 1})
     assert json.loads(captured_content[0]) == {"x": 1}
 
 
 @pytest.mark.asyncio
-async def test_openapi_auth_failure_on_last_retry_still_retries_after_refresh() -> None:
+@pytest.mark.parametrize("with_refresh_token", [False, True])
+async def test_openapi_auth_failure_on_last_retry_still_retries_after_refresh(
+    with_refresh_token: bool,
+) -> None:
     """A final-attempt auth failure refreshes credentials and retries once."""
     api_calls = 0
     grant_types: list[str] = []
@@ -224,14 +233,14 @@ async def test_openapi_auth_failure_on_last_retry_still_retries_after_refresh() 
         nonlocal api_calls
         if request.url.path == "/openapi/authorize/token":
             grant_types.append(request.url.params["grant_type"])
-            token = "stale" if grant_types[-1] == "client_credentials" else "fresh"
+            token = "stale" if len(grant_types) == 1 else "fresh"
             return httpx.Response(
                 200,
                 json={
                     "errorCode": 0,
                     "result": {
                         "accessToken": token,
-                        "refreshToken": "refresh",
+                        "refreshToken": "refresh" if with_refresh_token else None,
                         "expiresIn": 7200,
                     },
                 },
@@ -260,7 +269,10 @@ async def test_openapi_auth_failure_on_last_retry_still_retries_after_refresh() 
             "errorCode": 0,
             "result": {"ok": True},
         }
-    assert grant_types == ["client_credentials", "refresh_token"]
+    assert grant_types == [
+        "client_credentials",
+        "refresh_token" if with_refresh_token else "client_credentials",
+    ]
 
 
 @pytest.mark.asyncio
@@ -340,6 +352,28 @@ async def test_legacy_authenticate_requires_initialized_client() -> None:
 
     with pytest.raises(OmadaClientError, match="not initialized"):
         await client._authenticate()
+    with pytest.raises(OmadaClientError, match="not initialized"):
+        await client.post_authorization("/authorize", {})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (b"not-json", "not valid JSON"),
+        (b"[]", "Malformed hotspot login"),
+        (b'{"errorCode":false}', "Malformed hotspot login"),
+    ],
+)
+async def test_legacy_rejects_malformed_hotspot_login(content: bytes, message: str) -> None:
+    """Malformed authentication never makes a client eligible for an authorization write."""
+    http_client = AsyncMock()
+    client = _legacy_client_with_http(http_client)
+    http_client.post.return_value = httpx.Response(
+        200, content=content, request=httpx.Request("POST", "https://ctrl.test/login")
+    )
+    with pytest.raises(OmadaAuthenticationError, match=message):
+        await client._authenticate()
 
 
 @pytest.mark.asyncio
@@ -351,7 +385,7 @@ async def test_legacy_authenticate_login_error_and_cookie_success() -> None:
         {"errorCode": 12, "msg": "denied"},
     )
 
-    with pytest.raises(OmadaAuthenticationError, match="denied"):
+    with pytest.raises(OmadaAuthenticationError, match="Hotspot login refused"):
         await client._authenticate()
 
     http_client.post.return_value = _legacy_response(
@@ -448,9 +482,10 @@ async def test_legacy_adapter_limits_update_and_status_paths() -> None:
         posted.append((endpoint, payload))
         if endpoint.endswith("/session"):
             return {"result": {"authorized": True, "remainingTime": 120}}
-        return {"result": {"authorized": True, "clientId": "grant-1"}}
+        return {"errorCode": 0, "result": {"authorized": True, "clientId": "grant-1"}}
 
     client.post_with_retry = post_with_retry
+    client.post_authorization = post_with_retry
     adapter = OmadaLegacyAdapter(client=client, site_id="Default")
     expires_at = datetime.now(UTC) + timedelta(minutes=5)
 
@@ -487,6 +522,7 @@ async def test_openapi_adapter_update_revoke_and_status_edges() -> None:
     client = MagicMock()
     client.controller_id = "ctrl"
     client.post = AsyncMock()
+    client.post_authorization = AsyncMock(return_value={"errorCode": 0})
     client.get = AsyncMock(
         return_value={
             "errorCode": 0,
@@ -533,7 +569,7 @@ async def test_openapi_adapter_status_paginates_until_match() -> None:
             {
                 "errorCode": 0,
                 "result": {
-                    "data": [{"mac": "AA:BB:CC:DD:EE:FF"}],
+                    "data": [{"mac": "00:BB:CC:DD:EE:FF"}, {"mac": "AA:BB:CC:DD:EE:FF"}],
                     "totalPage": 2,
                 },
             },

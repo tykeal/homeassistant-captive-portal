@@ -23,7 +23,8 @@ class TestGrantRevocationControllerWiring:
     """Tests for Omada controller wiring in grant revocation."""
 
     @pytest.mark.asyncio
-    async def test_adapter_revoke_called_when_configured(self) -> None:
+    @pytest.mark.parametrize("reply", [{"success": True}, {"success": False}, {}])
+    async def test_adapter_revoke_called_when_configured(self, reply: dict[str, bool]) -> None:
         """When adapter is configured and grant has MAC, revoke should be called."""
         mock_client = AsyncMock(spec=OmadaClient)
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -31,7 +32,7 @@ class TestGrantRevocationControllerWiring:
 
         mock_adapter = MagicMock(spec=OmadaAdapter)
         mock_adapter.client = mock_client
-        mock_adapter.revoke = AsyncMock(return_value={"success": True, "mac": "AA:BB:CC:DD:EE:FF"})
+        mock_adapter.revoke = AsyncMock(return_value=reply)
 
         grant = AccessGrant(
             mac="AA:BB:CC:DD:EE:FF",
@@ -58,8 +59,9 @@ class TestGrantRevocationControllerWiring:
             vid="100",
             ssid_name=None,
             radio_id=None,
+            require_confirmation=True,
         )
-        assert result.controller_error is None
+        assert (result.controller_error is None) is (reply.get("success") is True)
 
     @pytest.mark.asyncio
     async def test_already_revoked_treated_as_success(self) -> None:

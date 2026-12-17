@@ -127,7 +127,11 @@ class OmadaLegacyClient:
             timeout=self.timeout,
             verify=self.verify_ssl,
         )
-        await self._authenticate()
+        try:
+            await self._authenticate()
+        except BaseException:
+            await self.__aexit__()
+            raise
         return self
 
     async def __aexit__(self, *args: object) -> None:
@@ -135,6 +139,11 @@ class OmadaLegacyClient:
         if self._client:
             await self._client.aclose()
             self._client = None
+
+    async def check_hotspot_login(self) -> None:
+        """Check hotspot authentication and close the connection on any outcome."""
+        async with self:
+            pass
 
     async def _authenticate(self) -> None:
         """Authenticate with Omada controller and obtain CSRF token.
@@ -153,10 +162,10 @@ class OmadaLegacyClient:
             response.raise_for_status()
 
             data = response.json()
-            if data.get("errorCode") != 0:
-                raise OmadaAuthenticationError(
-                    f"Omada login failed: {data.get('msg', 'Unknown error')}"
-                )
+            if not isinstance(data, dict) or type(data.get("errorCode")) is not int:
+                raise OmadaAuthenticationError("Malformed hotspot login response")
+            if data["errorCode"] != 0:
+                raise OmadaAuthenticationError("Hotspot login refused")
 
             csrf_token = _response_result(data).get("token")
             if not isinstance(csrf_token, str) or not csrf_token:
@@ -173,6 +182,30 @@ class OmadaLegacyClient:
             raise OmadaAuthenticationError(f"HTTP {e.response.status_code}: {e}") from e
         except httpx.RequestError as e:
             raise OmadaAuthenticationError(f"Connection error: {e}") from e
+        except ValueError as e:
+            raise OmadaAuthenticationError("Hotspot login was not valid JSON") from e
+
+    async def post_authorization(self, endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Send an authorization exactly once, even if the response is lost."""
+        from captive_portal.controllers.tp_omada.authorization_reply import (
+            OmadaAuthorizationTransportError,
+            decode_authorization_reply,
+            mark_authorization_post,
+        )
+
+        if self._client is None:
+            raise OmadaClientError("Client not initialized")
+        try:
+            headers = {"Csrf-Token": self._csrf_token} if self._csrf_token else {}
+            mark_authorization_post()
+            response = await self._client.post(
+                urljoin(self.base_url, endpoint), json=payload, headers=headers
+            )
+        except httpx.RequestError as exc:
+            raise OmadaAuthorizationTransportError(
+                "Controller authorization transport failed"
+            ) from exc
+        return decode_authorization_reply(response)
 
     async def post_with_retry(  # noqa: C901 - TODO: refactor to reduce complexity
         self,

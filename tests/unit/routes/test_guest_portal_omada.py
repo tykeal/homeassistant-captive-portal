@@ -60,8 +60,8 @@ class TestGuestAuthorizationControllerWiring:
         assert error_detail is None
 
     @pytest.mark.asyncio
-    async def test_grant_active_without_controller(self) -> None:
-        """When adapter is None, grant should transition PENDING→ACTIVE directly."""
+    async def test_grant_fails_without_controller(self) -> None:
+        """Without a controller, no authorization is confirmed."""
         grant = AccessGrant(
             mac="AA:BB:CC:DD:EE:FF",
             device_id="AA:BB:CC:DD:EE:FF",
@@ -76,9 +76,9 @@ class TestGuestAuthorizationControllerWiring:
             adapter=None, grant=grant, mac_address="AA:BB:CC:DD:EE:FF"
         )
 
-        assert result.status == GrantStatus.ACTIVE
+        assert result.status == GrantStatus.FAILED
         assert result.controller_grant_id is None
-        assert error_detail is None
+        assert error_detail == "OmadaAuthorizationUnconfirmed"
 
     @pytest.mark.asyncio
     async def test_per_operation_context_manager_used(self) -> None:

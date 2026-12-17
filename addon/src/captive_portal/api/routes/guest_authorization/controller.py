@@ -8,6 +8,7 @@ import logging
 import re
 
 from captive_portal.controllers.tp_omada.adapter_protocol import OmadaControllerAdapter
+from captive_portal.controllers.tp_omada.authorization_reply import OmadaAuthorizationUnconfirmed
 from captive_portal.controllers.tp_omada.base_client import (
     OmadaClientError,
     OmadaRetryExhaustedError,
@@ -88,6 +89,27 @@ def apply_legacy_site_override(
         adapter.site_id = apply_site_override(site, adapter.site_id, SITE_ID_PATTERN)
 
 
+async def confirmed_controller_id(
+    adapter: OmadaControllerAdapter | None, grant: AccessGrant
+) -> str | None:
+    """Return the controller identifier only after the backend confirms authorization."""
+    if adapter is None:
+        raise OmadaAuthorizationUnconfirmed("No checked controller runtime")
+    result = await adapter.authorize(
+        mac=grant.mac,
+        expires_at=grant.end_utc,
+        gateway_mac=grant.omada_gateway_mac,
+        ap_mac=grant.omada_ap_mac,
+        ssid_name=grant.omada_ssid_name,
+        radio_id=grant.omada_radio_id,
+        vid=grant.omada_vid,
+    )
+    if not isinstance(result, dict) or result.get("status") != "active":
+        raise OmadaAuthorizationUnconfirmed("Controller did not confirm authorization")
+    identifier = result.get("grant_id")
+    return identifier if isinstance(identifier, str) else None
+
+
 async def authorize_with_controller(
     adapter: OmadaControllerAdapter | None,
     grant: AccessGrant,
@@ -113,30 +135,22 @@ async def authorize_with_controller(
     Returns:
         Tuple of updated grant and diagnostic error detail, if any.
     """
-    if adapter is None:
-        grant.status = GrantStatus.ACTIVE
-        return grant, None
-
     error_detail: str | None = None
+    grant.mac = mac_address
+    grant.omada_gateway_mac = gateway_mac
+    grant.omada_ap_mac = ap_mac
+    grant.omada_ssid_name = ssid_name
+    grant.omada_radio_id = radio_id
+    grant.omada_vid = vid
     try:
-        result = await adapter.authorize(
-            mac=mac_address,
-            expires_at=grant.end_utc,
-            gateway_mac=gateway_mac,
-            ap_mac=ap_mac,
-            ssid_name=ssid_name,
-            radio_id=radio_id,
-            vid=vid,
-        )
+        grant.controller_grant_id = await confirmed_controller_id(adapter, grant)
         grant.status = GrantStatus.ACTIVE
-        grant.controller_grant_id = result.get("grant_id")
     except (OmadaClientError, OmadaRetryExhaustedError) as exc:
         _logger.error(
-            "Controller authorization failed for MAC %s: %s",
-            "<redacted>",
-            exc,
+            "Controller authorization failed: %s",
+            type(exc).__name__,
         )
         grant.status = GrantStatus.FAILED
-        error_detail = f"{type(exc).__name__}: {exc}"
+        error_detail = type(exc).__name__
 
     return grant, error_detail

@@ -369,6 +369,24 @@ saved values.
 
 ---
 
+### Omada Connection and Guest Status
+
+Save controller settings on the **Omada** page. The **Admin connection test**
+reports whether the admin process could connect using that saved configuration.
+A failed test does not roll back an accepted save. The captive listeners check
+the new settings without a restart.
+
+| Guest status | What to do |
+|---|---|
+| Pending | Wait briefly and refresh. Pending lasts at most 25 seconds from the save. |
+| Settings applied; guest access not yet verified | Try an eligible booking or voucher authorization. |
+| Guest access confirmed | A guest authorization succeeded on the current runtime. This does not guarantee future authorizations. |
+| Unavailable | Check settings, the controller, and guest-listener connectivity. Refresh; a healthy controller can be detected without saving again. |
+| Not Configured or Disabled | Configure or enable Omada if guests should receive Wi-Fi. Other admin operations remain available. |
+
+Failed or unconfirmed authorizations do not activate a network grant or use a
+voucher. After the controller recovers, retry with the same eligible code and device.
+
 ## Audit Log Access and Filtering
 
 Every important action in the system is recorded in an immutable audit log.

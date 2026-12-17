@@ -4,12 +4,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Literal
 
 from captive_portal.controllers.tp_omada.base_client import OmadaClientError
-from captive_portal.controllers.tp_omada.openapi_adapter import OpenApiSiteCache
+from captive_portal.controllers.tp_omada.legacy_client import OmadaLegacyClient
+from captive_portal.controllers.tp_omada.openapi_adapter import (
+    OmadaOpenApiAdapter,
+    OpenApiSiteCache,
+)
 from captive_portal.controllers.tp_omada.openapi_client import OpenApiClient, OpenApiTokenState
 
 OmadaBackend = Literal["legacy", "openapi"]
@@ -100,6 +105,63 @@ async def select_omada_backend(
     if mode == "openapi":
         return await _select_forced_openapi(selection_input, logger)
     return await _select_auto(selection_input, logger)
+
+
+async def select_checked_omada_backend(
+    selection_input: OmadaSelectionInput,
+) -> OmadaRuntimeConfig | None:
+    """Choose a checked captive backend without sharing admin caches or probing writes."""
+    mode = _validate_mode(selection_input.openapi_mode)
+    if mode != "legacy" and selection_input.openapi_ready:
+        runtime = await _checked_openapi(selection_input)
+        if runtime is not None:
+            return runtime
+    if mode != "openapi" and selection_input.legacy_ready:
+        return await _checked_legacy(selection_input)
+    return None
+
+
+async def _checked_openapi(selection_input: OmadaSelectionInput) -> OmadaRuntimeConfig | None:
+    """Require a fresh OpenAPI token and configured site within its fallback slice."""
+    runtime = _openapi_runtime(
+        selection_input, "OpenAPI token and site checked", OpenApiTokenState()
+    )
+    client = OpenApiClient(
+        base_url=runtime.base_url,
+        controller_id=runtime.controller_id,
+        client_id=runtime.client_id,
+        client_secret=runtime.client_secret,
+        verify_ssl=runtime.verify_ssl,
+        token_state=runtime.token_state,
+    )
+    adapter = OmadaOpenApiAdapter(
+        client=client, site_name=runtime.site_name, site_cache=runtime.site_cache
+    )
+    try:
+        async with asyncio.timeout(3):
+            await client.get_access_token()
+            await adapter.get_site_id()
+    except (OmadaClientError, TimeoutError, ValueError):
+        return None
+    return runtime
+
+
+async def _checked_legacy(selection_input: OmadaSelectionInput) -> OmadaRuntimeConfig | None:
+    """Require a legacy hotspot session and CSRF token within the reserved slice."""
+    runtime = _select_legacy(selection_input, "Legacy hotspot login checked")
+    client = OmadaLegacyClient(
+        base_url=runtime.base_url,
+        controller_id=runtime.controller_id,
+        username=runtime.username,
+        password=runtime.password,
+        verify_ssl=runtime.verify_ssl,
+    )
+    try:
+        async with asyncio.timeout(3):
+            await client.check_hotspot_login()
+    except (OmadaClientError, TimeoutError, ValueError):
+        return None
+    return runtime
 
 
 def _validate_mode(mode: str) -> OmadaMode:

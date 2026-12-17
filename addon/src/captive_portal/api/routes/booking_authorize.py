@@ -8,10 +8,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.engine import Engine
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from captive_portal.models.access_grant import AccessGrant
 from captive_portal.models.ha_integration_config import HAIntegrationConfig
@@ -45,6 +45,7 @@ class BookingAuthorizeResponse(BaseModel):
 
 # Global engine instance - will be initialized by application startup
 _engine: Engine | None = None
+_NO_REQUEST = cast(Request, None)
 
 
 def _aware_utc(value: datetime) -> datetime:
@@ -65,7 +66,7 @@ def set_db_engine(engine: Engine) -> None:
 
 
 # Dependency: DB session
-def get_db_session() -> Generator[Session, None, None]:
+def get_db_session(request: Request = _NO_REQUEST) -> Generator[Session, None, None]:
     """Get database session dependency.
 
     Yields:
@@ -74,9 +75,10 @@ def get_db_session() -> Generator[Session, None, None]:
     Raises:
         RuntimeError: If database engine not initialized
     """
-    if _engine is None:
+    engine = getattr(request.app.state, "db_engine", _engine) if request is not None else _engine
+    if engine is None:
         raise RuntimeError("Database engine not initialized. Call set_db_engine() during startup.")
-    with Session(_engine) as session:
+    with Session(engine) as session:
         yield session
 
 
@@ -164,8 +166,11 @@ async def authorize_booking(
             detail=f"Booking has ended. End time: {effective_end.isoformat()}",
         )
 
-    # Check for existing grant (idempotency)
-    check_stmt: Any = select(AccessGrant).where(AccessGrant.booking_ref == request.booking_code)
+    # A pending captive reservation is not a programmatic authorization record.
+    check_stmt: Any = select(AccessGrant).where(
+        AccessGrant.booking_ref == request.booking_code,
+        col(AccessGrant.reservation_deadline_utc).is_(None),
+    )
     existing_grant = cast(AccessGrant | None, session.exec(check_stmt).first())
 
     if existing_grant:

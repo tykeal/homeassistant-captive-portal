@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -12,8 +13,11 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, create_engine
 
+from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.portal_config import PortalConfig
 from captive_portal.persistence import database
+from captive_portal.persistence.omada_reload_repository import save_settings
+from captive_portal.persistence.schema_migrations import migrate_omada_openapi_fields
 
 
 def _engine() -> Engine:
@@ -81,7 +85,7 @@ def test_migrations_skip_missing_tables() -> None:
     database._migrate_voucher_max_devices(engine)
     database._migrate_voucher_status_changed_utc(engine)
     database._migrate_portal_config_session_fields(engine)
-    database._migrate_omada_openapi_fields(engine)
+    migrate_omada_openapi_fields(engine)
 
     assert inspect(engine).get_table_names() == []
 
@@ -192,7 +196,7 @@ def test_omada_migration_adds_openapi_fields_and_defaults() -> None:
         conn.execute(text("CREATE TABLE omada_config (id INTEGER PRIMARY KEY)"))
         conn.execute(text("INSERT INTO omada_config (id) VALUES (1)"))
 
-    database._migrate_omada_openapi_fields(engine)
+    migrate_omada_openapi_fields(engine)
 
     assert {"client_id", "encrypted_client_secret", "openapi_mode"} <= _columns(
         engine,
@@ -201,3 +205,48 @@ def test_omada_migration_adds_openapi_fields_and_defaults() -> None:
     assert _scalar(engine, "SELECT client_id FROM omada_config WHERE id = 1") == ""
     assert _scalar(engine, "SELECT encrypted_client_secret FROM omada_config WHERE id = 1") == ""
     assert _scalar(engine, "SELECT openapi_mode FROM omada_config WHERE id = 1") == "auto"
+
+
+def test_listener_reader_does_not_delay_a_durable_settings_commit(tmp_path: Path) -> None:
+    """Keep the other process's coherent snapshot without reducing commit durability."""
+    url = f"sqlite:///{tmp_path / 'listener.sqlite'}"
+    first, second = database.create_listener_engine(url), database.create_listener_engine(url)
+    try:
+        database.init_db(first)
+        with Session(second) as writer:
+            assert save_settings(writer, lambda _: True) is not None
+        with Session(first) as reader, Session(second) as writer:
+            reader.connection().exec_driver_sql("BEGIN")
+            original = reader.get(OmadaConfig, 1)
+            assert original is not None and original.settings_revision == 1
+            writer.connection().exec_driver_sql("PRAGMA busy_timeout=100")
+            assert writer.connection().exec_driver_sql("PRAGMA synchronous").scalar_one() >= 2
+            updated = save_settings(writer, lambda _: True)
+            assert updated is not None and updated.settings_revision == 2
+            current = reader.get(OmadaConfig, 1, populate_existing=True)
+            assert current is not None and current.settings_revision == 1
+        with Session(first) as reader:
+            latest = reader.get(OmadaConfig, 1)
+            assert latest is not None and latest.settings_revision == 2
+    finally:
+        first.dispose()
+        second.dispose()
+
+
+def test_busy_wal_negotiation_can_recover_on_new_connection(tmp_path: Path) -> None:
+    """Retain FULL durability during a rollback-journal reader's startup race."""
+    url = f"sqlite:///{tmp_path / 'old.sqlite'}?timeout=0"
+    old = create_engine(url)
+    listener = database.create_listener_engine(url)
+    try:
+        database.init_db(old)
+        with old.connect() as reader:
+            reader.exec_driver_sql("BEGIN")
+            reader.exec_driver_sql("SELECT * FROM omada_config").all()
+            assert _scalar(listener, "PRAGMA journal_mode") == "delete"
+            assert _scalar(listener, "PRAGMA synchronous") >= 2
+        listener.dispose()
+        assert _scalar(listener, "PRAGMA journal_mode") == "wal"
+    finally:
+        old.dispose()
+        listener.dispose()

@@ -45,16 +45,20 @@ SPDX-License-Identifier: Apache-2.0
             </div>
             {% endif %}
 
-            {% if connection_status == "connected" %}
-            <div class="alert alert-success">
-                <strong>Status:</strong> Connected to Omada controller
-            </div>
-            {% elif connection_status == "error" %}
-            <div class="alert alert-error">
-                <strong>Status:</strong> Connection error — check controller URL and credentials
-            </div>
-            {% endif %}
+            <p><strong>Admin connection test:</strong> {{ admin_status }}</p>
+            <p><strong>Guest status:</strong> {% if guest_status == "pending" %}Pending.
+                Wait briefly and refresh.
+                {% elif guest_status == "applied" %}Settings applied; guest access not yet verified.
+                Try an eligible guest authorization.
+                {% elif guest_status == "confirmed" %}Guest access confirmed.
+                An authorization succeeded; future authorizations are not guaranteed.
+                {% elif guest_status == "not_configured" %}Not Configured. Configure Omada to grant Wi-Fi.
+                {% elif guest_status == "disabled" %}Disabled. Enable Omada to grant Wi-Fi.
+                {% else %}Unavailable. Check settings, the controller, and guest-listener connectivity, then refresh.
+                {% endif %}
+            </p>
 
+            {% if settings_available %}
             <form id="omada-config-form" method="POST" action="{{ rp }}/admin/omada-settings/">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="password_changed" id="password_changed" value="false">
@@ -63,6 +67,18 @@ SPDX-License-Identifier: Apache-2.0
                 <div class="form-section">
                     <h3>Controller Connection</h3>
                     <p class="form-help">Configure the TP-Link Omada controller connection</p>
+
+                    <div class="form-group">
+                        <label for="intent">Omada guest authorization:</label>
+                        <select id="intent" name="intent">
+                            {% if config.intent == "unset" %}
+                            <option value="unset" selected>Not configured</option>
+                            {% endif %}
+                            <option value="enabled" {% if config.intent == "enabled" %}selected{% endif %}>Enable</option>
+                            <option value="disabled" {% if config.intent == "disabled" %}selected{% endif %}>Disable</option>
+                        </select>
+                        <span class="help-text">Disabling Omada does not delete saved credentials.</span>
+                    </div>
 
                     <div class="form-group">
                         <label for="controller_url">Controller URL:</label>
@@ -198,6 +214,9 @@ SPDX-License-Identifier: Apache-2.0
                     <button type="reset" class="btn btn-secondary">Reset</button>
                 </div>
             </form>
+            {% else %}
+            <p>Saved settings could not be loaded. Refresh before making changes.</p>
+            {% endif %}
         </section>
 
         <section class="settings-info">

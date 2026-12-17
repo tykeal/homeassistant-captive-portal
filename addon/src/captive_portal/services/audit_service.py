@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlmodel import Session
 
 from captive_portal.models.audit_log import AuditLog
+from captive_portal.persistence.database import run_db_work
 from captive_portal.persistence.repositories import AuditLogRepository
 
 
@@ -39,7 +40,7 @@ class AuditService:
         target_id: str | None = None,
         meta: dict[str, Any] | None = None,
     ) -> AuditLog:
-        """Create audit log entry.
+        """Create an audit entry without waiting for SQLite on the request loop.
 
         Args:
             actor: Username or system identifier performing action
@@ -63,6 +64,10 @@ class AuditService:
             meta=meta or {},
         )
 
+        return await run_db_work(self._persist, entry)
+
+    def _persist(self, entry: AuditLog) -> AuditLog:
+        """Persist the constructed audit record using the caller's session."""
         self.audit_repo.add(entry)
         self.audit_repo.commit()
         return entry

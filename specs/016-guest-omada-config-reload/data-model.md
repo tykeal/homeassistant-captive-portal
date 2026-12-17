@@ -57,8 +57,8 @@ cannot persist invalidation immediately; do not renew stale evidence.
   confirmation added for its unchanged token or revive confirmation
   after expiry while it was in flight. Once expired, re-enter as a
   new generation. In-flight requests
-  capture a local runtime snapshot; DB stores no adapters or credentials
-  beyond existing encrypted settings. Fail closed if status and the
+  capture a local runtime snapshot; DB stores no adapters, token caches,
+  or plaintext credentials. Fail closed if status and the
   installed runtime do not match during handoff.
 
 ## Captive portal attempt (existing grant and voucher)
@@ -90,7 +90,42 @@ retryable, not an existing active grant.
   may finish. Its outcome cannot update the newer guest status. If the
   controller applied a request but local acknowledgment/commit was lost,
   do not infer success, manufacture a duplicate, or retry on another
-  backend. No distributed transaction or retroactive revocation is added.
+  backend. Cleanup uses the separate job below, not an active grant.
+
+## Captive revocation job and expiry-only settings
+
+- The reservation transaction inserts an independent job keyed by the
+  attempt's grant ID. It stores the MAC and normalized revoke parameters,
+  selected controller and backend, exact legacy site override or checked
+  OpenAPI site ID, TLS preference, and a copy of only that backend's existing
+  encrypted credential. The initial due time is the reservation deadline.
+- Finalization converts the job to expiry in the transaction that activates
+  the grant, accounts voucher use, records the success audit, and conditionally
+  confirms guest evidence. A failed acknowledged attempt can bring cleanup
+  forward; if the database is unavailable, the original job remains due
+  at the reservation deadline. Definite non-successes can discard their jobs.
+- The worker claims a due job under the same SQLite writer lock used for
+  reservation. A live grant or lease prevents a claim; a claim prevents both
+  listeners from admitting the same device. An unconfirmed revoke retains
+  that admission fence, and an expired worker token cannot release a newer
+  claim. Controller I/O does not hold a SQLite transaction. These fences
+  govern portal operations, not writes by other controller clients.
+  A confirmed expiry or manual revoke discards the copied credential and
+  retains only a receipt so duplicate manual actions do not guess a new target.
+  Login failures before dispatch do not keep an abandoned-attempt job.
+  Failed or interrupted revokes retain the device admission fence but rotate
+  behind already-due work, including work for the same device pinned to another
+  controller. Only a live revoke lease serializes network work for that device;
+  another job may claim it after that lease is released or expires, provided
+  there is still no live authorization or reservation.
+- Disable captures one expiry-only copy of the preceding enabled settings
+  in the same commit, even if the disable form clears its connection fields.
+  Existing grants without a pin use that copy during normal expiry and
+  operator revocation while disabled. Neither runtime watcher reads it.
+  This does not discover or repair historical mismatches.
+- File listeners use SQLite WAL with `synchronous=FULL`: a coherent reader
+  cannot delay an unrelated writer's durable commit. Shared-memory listeners
+  keep their existing journal mode.
 
 Preexisting active grants and consumed uses are not repaired. Leave
 programmatic booking record and unrelated admin grant lifecycle semantics

@@ -21,7 +21,7 @@ class TestGuestAuthorizationFlowVoucher:
     """Test end-to-end guest flow with voucher (direct + redirect access)."""
 
     async def test_direct_access_voucher_auth(self, db_session: Session) -> None:
-        """Direct access to /guest/authorize with voucher code."""
+        """A valid voucher cannot grant Wi-Fi or consume a use without checked evidence."""
         # Create a valid voucher
         voucher = Voucher(
             code="ABCD1234",
@@ -48,8 +48,10 @@ class TestGuestAuthorizationFlowVoucher:
             headers={"X-MAC-Address": "AA:BB:CC:DD:EE:FF"},
         )
 
-        assert response.status_code == 200
-        # Should redirect or show success
+        assert response.status_code == 503
+        db_session.refresh(voucher)
+        assert voucher.redeemed_count == 0
+        assert voucher.activated_utc is None
 
     async def test_redirect_access_voucher_auth(self, db_session: Session) -> None:
         """Redirect from detection URL preserves continue parameter."""

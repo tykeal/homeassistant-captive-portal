@@ -3,11 +3,14 @@
 """Test grant revocation logic (US2: Admin manages access grants)."""
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, create_engine
 
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
+from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
+from captive_portal.persistence.database import init_db
 from captive_portal.persistence.repositories import AccessGrantRepository
 from captive_portal.services.grant_service import GrantService
 
@@ -33,8 +36,56 @@ def _make_grant(
     return grant
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("already_revoked", [False, True])
+async def test_local_revoke_returns_connection_before_controller_work(
+    tmp_path: Path, already_revoked: bool
+) -> None:
+    """A sole pool connection must be available to the following revocation worker."""
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'revoke-pool.sqlite'}",
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=0,
+    )
+    try:
+        init_db(engine)
+        with Session(engine) as request:
+            grant = _make_grant(
+                request, status=GrantStatus.REVOKED if already_revoked else GrantStatus.ACTIVE
+            )
+            grant_id = grant.id
+            request.rollback()
+            revoked = await GrantService(request).revoke(grant_id)
+            assert revoked.id == grant_id and revoked.status == GrantStatus.REVOKED
+            with Session(engine) as worker:
+                saved = worker.get(AccessGrant, grant_id)
+                assert saved is not None and saved.status == GrantStatus.REVOKED
+    finally:
+        engine.dispose()
+
+
 class TestGrantServiceRevoke:
     """Test GrantService.revoke() method."""
+
+    @pytest.mark.asyncio
+    async def test_pinned_job_is_due_when_local_revocation_commits(
+        self, db_session: Session
+    ) -> None:
+        """A restart before the HTTP handler sends the revoke must not delay cleanup."""
+        grant = _make_grant(db_session)
+        grant_id = grant.id
+        now = datetime.now(UTC)
+        db_session.add(
+            CaptiveRevokeJob(
+                id=grant_id, mac=grant.mac, target_json="{}", due_utc=grant.end_utc, expiry=True
+            )
+        )
+        db_session.commit()
+        await GrantService(db_session).revoke(grant_id, current_time=now)
+        with Session(db_session.get_bind()) as reader:
+            job = reader.get(CaptiveRevokeJob, grant_id)
+            assert job is not None and job.due_utc.replace(tzinfo=UTC) == now
 
     @pytest.mark.asyncio
     async def test_revoke_active_grant_transitions_to_revoked(self, db_session: Session) -> None:

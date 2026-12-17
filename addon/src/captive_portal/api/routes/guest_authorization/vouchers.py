@@ -87,10 +87,19 @@ async def authorize_voucher(
                     detail="This code is not valid for your network.",
                 )
 
-        grant = await voucher_service.redeem(
-            code=validation_result.normalized_code,
-            mac=decision_context.mac_address,
-        )
+        if decision_context.captive_attempt is None:
+            grant = await voucher_service.redeem(
+                code=validation_result.normalized_code, mac=decision_context.mac_address
+            )
+        else:
+            if not decision_context.captive_attempt.has_local_runtime():
+                voucher_service.check_captive_eligibility(
+                    validation_result.normalized_code, decision_context.mac_address
+                )
+            session.rollback()
+            grant = await decision_context.captive_attempt.reserve_voucher(
+                validation_result.normalized_code, decision_context.mac_address
+            )
     except VoucherDeviceLimitError:
         await decision_context.audit_service.log(
             actor=f"guest@{decision_context.client_ip}",

@@ -10,6 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
 from captive_portal.controllers.tp_omada.adapter_protocol import OmadaControllerAdapter
@@ -23,6 +24,7 @@ from captive_portal.persistence.database import get_session
 from captive_portal.security.csrf import CSRFProtection, get_csrf_protection
 from captive_portal.security.session_middleware import require_admin
 from captive_portal.services.audit_service import AuditService
+from captive_portal.services.captive_revoke_service import revoke_retained_grant
 from captive_portal.services.grant_service import (
     GrantNotFoundError,
     GrantOperationError,
@@ -48,6 +50,7 @@ class RevocationResult:
 async def _revoke_with_controller(
     adapter: OmadaControllerAdapter | None,
     grant: AccessGrant,
+    session: Session | None = None,
 ) -> RevocationResult:
     """Attempt to revoke a grant on the Omada controller.
 
@@ -62,29 +65,34 @@ async def _revoke_with_controller(
     Args:
         adapter: Omada controller adapter or None.
         grant: The revoked grant.
+        session: Request session used to find the listener's persistence engine.
 
     Returns:
         RevocationResult with optional controller_error.
     """
+    pending = "Database updated, controller revocation may need manual attention."
+    if session is not None:
+        retained, _ = await revoke_retained_grant(cast(Engine, session.get_bind()), grant.id)
+        if retained is not None:
+            return RevocationResult(controller_error=None if retained else pending)
+        if adapter is None and grant.controller_grant_id:
+            return RevocationResult(controller_error=pending)
     if adapter is None or not grant.mac:
         return RevocationResult()
 
     try:
-        await adapter.revoke(
+        result = await adapter.revoke(
             mac=grant.mac,
             gateway_mac=grant.omada_gateway_mac,
             ap_mac=grant.omada_ap_mac,
             vid=grant.omada_vid,
             ssid_name=grant.omada_ssid_name,
             radio_id=grant.omada_radio_id,
+            require_confirmation=True,
         )
-        return RevocationResult()
+        return RevocationResult(controller_error=None if result.get("success") is True else pending)
     except (OmadaClientError, OmadaRetryExhaustedError) as exc:
-        _logger.error(
-            "Controller revocation failed for MAC %s: %s",
-            grant.mac,
-            exc,
-        )
+        _logger.error("Controller revocation did not complete (%s)", type(exc).__name__)
         return RevocationResult(
             controller_error=("Database updated, controller revocation may need manual attention."),
         )
@@ -125,13 +133,32 @@ class RevokeGrantResponse(GrantListResponse):
     controller_error: str | None = None
 
 
+def _grant_view(grant: AccessGrant, now: datetime) -> GrantListResponse:
+    """Derive a display status without writing it into the grant's lifecycle state."""
+    result = GrantListResponse.model_validate(grant)
+    if grant.reservation_deadline_utc is not None or grant.status in (
+        GrantStatus.REVOKED,
+        GrantStatus.FAILED,
+    ):
+        return result
+    start = grant.start_utc if grant.start_utc.tzinfo else grant.start_utc.replace(tzinfo=UTC)
+    end = grant.end_utc if grant.end_utc.tzinfo else grant.end_utc.replace(tzinfo=UTC)
+    if now < start:
+        result.status = GrantStatus.PENDING
+    elif now >= end:
+        result.status = GrantStatus.EXPIRED
+    else:
+        result.status = GrantStatus.ACTIVE
+    return result
+
+
 @router.get("/", response_model=list[GrantListResponse])
 async def list_grants(
     status_filter: GrantStatus | None = None,
     limit: int = 100,
     session: Session = Depends(get_session),
     admin_id: UUID = Depends(require_admin),
-) -> list[AccessGrant]:
+) -> list[GrantListResponse]:
     """List access grants (admin only).
 
     Args:
@@ -151,23 +178,8 @@ async def list_grants(
 
     # Don't filter in SQL if we need to compute status
     # We'll filter after computing current status
-    grants = list(cast(list[AccessGrant], session.exec(statement).all()))
-
     current_time = datetime.now(UTC)
-    for grant in grants:
-        if grant.status not in (GrantStatus.REVOKED, GrantStatus.FAILED):
-            # Ensure grant timestamps are timezone-aware for comparison
-            start_utc = (
-                grant.start_utc if grant.start_utc.tzinfo else grant.start_utc.replace(tzinfo=UTC)
-            )
-            end_utc = grant.end_utc if grant.end_utc.tzinfo else grant.end_utc.replace(tzinfo=UTC)
-
-            if current_time < start_utc:
-                grant.status = GrantStatus.PENDING
-            elif current_time >= end_utc:
-                grant.status = GrantStatus.EXPIRED
-            else:
-                grant.status = GrantStatus.ACTIVE
+    grants = [_grant_view(grant, current_time) for grant in session.exec(statement).all()]
 
     # Filter by status if requested
     if status_filter:
@@ -193,7 +205,7 @@ async def get_grant(
     grant_id: UUID,
     session: Session = Depends(get_session),
     admin_id: UUID = Depends(require_admin),
-) -> AccessGrant:
+) -> GrantListResponse:
     """Get specific access grant by ID (admin only).
 
     Args:
@@ -211,23 +223,7 @@ async def get_grant(
     if not grant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grant not found")
 
-    current_time = datetime.now(UTC)
-    if grant.status not in (GrantStatus.REVOKED, GrantStatus.FAILED):
-        # Ensure grant timestamps are timezone-aware for comparison
-        start_utc = (
-            grant.start_utc if grant.start_utc.tzinfo else grant.start_utc.replace(tzinfo=UTC)
-        )
-        end_utc = grant.end_utc if grant.end_utc.tzinfo else grant.end_utc.replace(tzinfo=UTC)
-
-        if current_time < start_utc:
-            grant.status = GrantStatus.PENDING
-        elif current_time >= end_utc:
-            grant.status = GrantStatus.EXPIRED
-        else:
-            grant.status = GrantStatus.ACTIVE
-    assert isinstance(grant, AccessGrant)
-
-    return grant
+    return _grant_view(grant, datetime.now(UTC))
 
 
 @router.post("/{grant_id}/extend", response_model=GrantExtendResponse)
@@ -324,7 +320,9 @@ async def revoke_grant(
         )
 
         # Attempt controller revocation (best-effort)
-        revocation_result = await _revoke_with_controller(adapter=omada_adapter, grant=grant)
+        revocation_result = await _revoke_with_controller(
+            adapter=omada_adapter, grant=grant, session=session
+        )
 
         audit_metadata: dict[str, str | None] = {}
         if revocation_result.controller_error:
@@ -344,3 +342,5 @@ async def revoke_grant(
 
     except GrantNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except GrantOperationError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))

@@ -28,7 +28,7 @@ async def test_controller_helper_preserves_payload_and_grant_id() -> None:
     from captive_portal.api.routes.guest_authorization.controller import authorize_with_controller
 
     adapter = MagicMock(spec=OmadaAdapter)
-    adapter.authorize = AsyncMock(return_value={"grant_id": "ctrl-grant"})
+    adapter.authorize = AsyncMock(return_value={"grant_id": "ctrl-grant", "status": "active"})
     grant = AccessGrant(
         mac="AA:BB:CC:DD:EE:FF",
         device_id="AA:BB:CC:DD:EE:FF",

@@ -23,6 +23,13 @@ from captive_portal.controllers.tp_omada.base_client import (
 )
 from captive_portal.controllers.tp_omada.dependencies import build_omada_adapter
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
+from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
+from captive_portal.persistence.database import run_db_work
+from captive_portal.persistence.omada_reload_repository import read_disabled_expiry_settings
+from captive_portal.services.captive_revoke_service import (
+    queue_retained_expiries,
+    reconcile_captive_revocations,
+)
 
 
 @dataclass(frozen=True)
@@ -90,15 +97,24 @@ class GrantExpiryService:
         Returns:
             Number of grants marked expired.
         """
-        due_grants = self._load_due_grants()
+        due_grants = await run_db_work(self._load_due_grants)
         if not due_grants:
-            return 0
+            return await reconcile_captive_revocations(self.engine)
         expired_ids: list[UUID] = []
         adapter = self._build_adapter()
+        retained = (
+            await run_db_work(read_disabled_expiry_settings, self.engine)
+            if adapter is None
+            else None
+        )
+        if retained is not None:
+            await queue_retained_expiries(self.engine, retained, [grant.id for grant in due_grants])
+            return await reconcile_captive_revocations(self.engine)
+        pinned_expired = await reconcile_captive_revocations(self.engine)
         for grant in due_grants:
             if await self._revoke_due_grant(grant, adapter):
                 expired_ids.append(grant.id)
-        return self._mark_grants_expired(expired_ids)
+        return pinned_expired + await run_db_work(self._mark_grants_expired, expired_ids)
 
     def _load_due_grants(self) -> list[_DueGrant]:
         """Load due active grant revocation fields in a short DB session."""
@@ -108,6 +124,11 @@ class GrantExpiryService:
                 select(AccessGrant)
                 .where(AccessGrant.status == GrantStatus.ACTIVE)
                 .where(col(AccessGrant.end_utc) <= now)
+                .where(
+                    ~select(CaptiveRevokeJob.id)
+                    .where(col(CaptiveRevokeJob.id) == col(AccessGrant.id))
+                    .exists()
+                )
             )
             grants = list(session.exec(statement).all())
             return [
@@ -168,7 +189,7 @@ class GrantExpiryService:
         """
         if adapter is not None and grant.mac:
             try:
-                await adapter.revoke(
+                result = await adapter.revoke(
                     mac=grant.mac,
                     grant_id=grant.controller_grant_id,
                     gateway_mac=grant.omada_gateway_mac,
@@ -176,8 +197,10 @@ class GrantExpiryService:
                     vid=grant.omada_vid,
                     ssid_name=grant.omada_ssid_name,
                     radio_id=grant.omada_radio_id,
+                    require_confirmation=True,
                 )
             except (OmadaClientError, OmadaRetryExhaustedError) as exc:
-                self.logger.error("Controller expiry revoke failed for MAC %s: %s", grant.mac, exc)
+                self.logger.warning("Controller expiry revoke failed (%s)", type(exc).__name__)
                 return False
-        return True
+            return result.get("success") is True
+        return grant.controller_grant_id is None

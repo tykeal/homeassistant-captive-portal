@@ -33,10 +33,10 @@ def test_shutdown_disposes_engine() -> None:
         # exiting triggers lifespan shutdown.
         with TestClient(app):
             # Engine should be active inside context
-            assert database._engine is not None
+            assert app.state.db_engine is not None
 
         # After context exit, engine should be disposed (set to None)
-        assert database._engine is None
+        assert app.state.db_engine is None
     finally:
         try:
             os.unlink(db_path)

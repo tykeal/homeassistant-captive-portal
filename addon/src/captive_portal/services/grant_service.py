@@ -8,6 +8,9 @@ from uuid import UUID
 from sqlmodel import Session
 
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
+from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
+from captive_portal.persistence.captive_revoke_repository import has_revocation_fence
+from captive_portal.persistence.database import run_db_work
 from captive_portal.persistence.repositories import AccessGrantRepository
 from captive_portal.utils.time_utils import ceil_to_minute
 
@@ -116,7 +119,7 @@ class GrantService:
 
         Raises:
             GrantNotFoundError: If grant_id not found
-            GrantOperationError: If grant is revoked (cannot extend revoked)
+            GrantOperationError: If grant is revoked, unconfirmed, or fenced by revocation
             ValueError: If additional_minutes <= 0
         """
         if additional_minutes <= 0:
@@ -125,23 +128,45 @@ class GrantService:
         if current_time is None:
             current_time = datetime.now(UTC)
 
-        grant = self.grant_repo.get_by_id(grant_id)
+        return await run_db_work(self._extend, grant_id, additional_minutes, current_time)
+
+    def _extend(
+        self, grant_id: UUID, additional_minutes: int, current_time: datetime
+    ) -> AccessGrant:
+        """Check eligibility and persist the extension in the worker thread."""
+        # Serialize eligibility and extension with the device revoke claimant.
+        self.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        grant = self.session.get(AccessGrant, grant_id, populate_existing=True)
         if not grant:
+            self.session.rollback()
             raise GrantNotFoundError(f"Grant {grant_id} not found")
 
         if grant.status == GrantStatus.REVOKED:
+            self.session.rollback()
             raise GrantOperationError(f"Cannot extend revoked grant {grant_id}")
+        if grant.reservation_deadline_utc is not None:
+            self.session.rollback()
+            raise GrantOperationError("Cannot extend an unconfirmed captive authorization")
+        job = self.session.get(CaptiveRevokeJob, grant_id)
+        if (job is not None and job.confirmed_utc is not None) or has_revocation_fence(
+            self.session, grant.mac.upper()
+        ):
+            self.session.rollback()
+            raise GrantOperationError("Cannot extend a grant during or after controller revocation")
 
         # Extend end_utc and ceil to next minute
         new_end = grant.end_utc + timedelta(minutes=additional_minutes)
         grant.end_utc = ceil_to_minute(new_end)
         grant.updated_utc = current_time
+        if job is not None and job.expiry:
+            job.due_utc = grant.end_utc
 
         # Reactivate expired grant if being extended
         if grant.status == GrantStatus.EXPIRED:
             grant.status = GrantStatus.ACTIVE
 
         self.grant_repo.commit()
+        self.session.refresh(grant)
         return grant
 
     async def revoke(
@@ -160,22 +185,41 @@ class GrantService:
 
         Raises:
             GrantNotFoundError: If grant_id not found
+            GrantOperationError: If a captive reservation still owns the grant
         """
         if current_time is None:
             current_time = datetime.now(UTC)
 
-        grant = self.grant_repo.get_by_id(grant_id)
+        return await run_db_work(self._revoke, grant_id, current_time)
+
+    def _revoke(self, grant_id: UUID, current_time: datetime) -> AccessGrant:
+        """Persist the local revoke and make its pinned job due in one transaction."""
+        self.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        grant = self.session.get(AccessGrant, grant_id, populate_existing=True)
         if not grant:
+            self.session.rollback()
             raise GrantNotFoundError(f"Grant {grant_id} not found")
 
         # Idempotent - revoke already-revoked grant is no-op
         if grant.status == GrantStatus.REVOKED:
+            self.session.expunge(grant)
+            self.session.rollback()
             return grant
+        if grant.reservation_deadline_utc is not None:
+            self.session.rollback()
+            raise GrantOperationError("Cannot revoke an in-flight captive authorization")
 
         # Revoke grant: set status and end time to current time
         grant.status = GrantStatus.REVOKED
         grant.end_utc = current_time
         grant.updated_utc = current_time
+        job = self.session.get(CaptiveRevokeJob, grant_id)
+        if job is not None and job.expiry and job.confirmed_utc is None:
+            job.due_utc = min(current_time, job.due_utc.replace(tzinfo=UTC))
 
+        # Return a loaded snapshot, not an expired ORM object whose first access
+        # would check out a connection while the controller worker needs one.
+        self.session.flush()
+        self.session.expunge(grant)
         self.grant_repo.commit()
         return grant

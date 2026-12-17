@@ -12,12 +12,18 @@ from urllib.parse import urljoin
 
 import httpx
 
+from captive_portal.controllers.tp_omada.authorization_reply import (
+    OmadaAuthorizationTransportError,
+    decode_authorization_reply,
+    mark_authorization_post,
+)
 from captive_portal.controllers.tp_omada.base_client import (
     OmadaAuthenticationError,
     OmadaClientError,
     OmadaRetryExhaustedError,
     validate_controller_base_url,
 )
+from captive_portal.controllers.tp_omada.openapi_response import parse_openapi_payload
 
 
 @dataclass
@@ -166,14 +172,18 @@ class OpenApiClient:
             OmadaAuthenticationError: If the token response is invalid.
         """
         try:
-            data: dict[str, Any] = response.json()
+            data: object = response.json()
         except ValueError as exc:
             raise OmadaAuthenticationError("OpenAPI token response was not valid JSON") from exc
+        if not isinstance(data, dict):
+            raise OmadaAuthenticationError("OpenAPI token response was not a JSON object")
         if data.get("errorCode") != 0:
             raise OmadaAuthenticationError(
                 f"OpenAPI token request failed with errorCode {data.get('errorCode')}"
             )
         result = data.get("result", {})
+        if not isinstance(result, dict):
+            raise OmadaAuthenticationError("OpenAPI token response had invalid result")
         access_token = result.get("accessToken")
         if not isinstance(access_token, str) or not access_token:
             raise OmadaAuthenticationError("OpenAPI token response omitted access token")
@@ -277,6 +287,29 @@ class OpenApiClient:
         """
         return await self._request("POST", path, json_body=json_body)
 
+    async def post_authorization(self, path: str) -> dict[str, Any]:
+        """Acquire authentication, then dispatch the authorization POST once."""
+        async with self:
+            try:
+                headers = await self.auth_headers()
+                mark_authorization_post()
+                response = await self._active_client().post(self._url(path), headers=headers)
+            except httpx.RequestError as exc:
+                raise OmadaAuthorizationTransportError(
+                    "Controller authorization transport failed"
+                ) from exc
+        rejected = response.status_code in {401, 403}
+        try:
+            payload = decode_authorization_reply(response)
+            rejected = payload.get("errorCode") in (401, 403)
+            return payload
+        finally:
+            cached_authorization = f"AccessToken={self.token_state.access_token}"
+            if rejected and headers["Authorization"] == cached_authorization:
+                # Only a later explicit attempt can refresh this token.
+                self.token_state.access_token = None
+                self.token_state.expires_at_monotonic = 0.0
+
     async def _request(
         self,
         method: str,
@@ -344,17 +377,7 @@ class OpenApiClient:
         params: dict[str, str | int] | None = None,
         json_body: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Run one authenticated OpenAPI request.
-
-        Args:
-            method: HTTP method.
-            path: OpenAPI path.
-            params: Optional query parameters.
-            json_body: Optional JSON body.
-
-        Returns:
-            Parsed Omada response payload.
-        """
+        """Run one retryable OpenAPI request and interpret its HTTP status."""
         request_kwargs: dict[str, Any] = {
             "headers": await self.auth_headers(),
             "params": params,
@@ -372,46 +395,4 @@ class OpenApiClient:
                 f"OpenAPI HTTP status {response.status_code}",
                 status_code=response.status_code,
             )
-        return self._parse_payload(response)
-
-    def _parse_payload(self, response: httpx.Response) -> dict[str, Any]:
-        """Parse and validate a non-token OpenAPI response.
-
-        Args:
-            response: HTTP response.
-
-        Returns:
-            Parsed JSON payload.
-
-        Raises:
-            OmadaClientError: If the response is invalid or failed.
-        """
-        try:
-            data: dict[str, Any] = response.json()
-        except ValueError as exc:
-            raise OmadaClientError("OpenAPI response was not valid JSON") from exc
-        if data.get("errorCode", 0) != 0:
-            code = data.get("errorCode")
-            raise OmadaClientError(
-                f"OpenAPI errorCode {code}",
-                status_code=_status_code_from_error_code(code),
-            )
-        return data
-
-
-def _status_code_from_error_code(code: object) -> int:
-    """Map an Omada errorCode to a safe HTTP-like status code."""
-    if isinstance(code, bool):
-        return 400
-    if isinstance(code, int):
-        status_code = code
-    elif isinstance(code, str):
-        try:
-            status_code = int(code)
-        except ValueError:
-            return 400
-    else:
-        return 400
-    if 400 <= status_code <= 599:
-        return status_code
-    return 400
+        return parse_openapi_payload(response)

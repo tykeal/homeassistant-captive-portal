@@ -23,6 +23,7 @@ from sqlmodel import Session, select
 from captive_portal.config.settings import AppSettings
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.portal_config import PortalConfig
+from captive_portal.persistence.omada_reload_repository import save_settings
 from captive_portal.security.credential_encryption import decrypt_credential, encrypt_credential
 from captive_portal.services.redirect_validator import GuestExternalUrlValidator
 
@@ -213,14 +214,19 @@ def _migrate_omada_settings(
     Returns:
         True when Omada settings were changed.
     """
-    stmt: Any = select(OmadaConfig).where(OmadaConfig.id == 1)
-    omada_config: OmadaConfig | None = session.exec(stmt).first()
 
-    can_write_base = omada_config is None or not (
-        omada_config.omada_configured or omada_config.openapi_configured
-    )
-    if omada_config is None:
-        omada_config = OmadaConfig(id=1)
+    def apply_import(config: OmadaConfig) -> bool:
+        """Check startup import precedence under the settings writer lock."""
+        return _import_omada_fields(config, legacy, key_path)
+
+    return save_settings(session, apply_import) is not None
+
+
+def _import_omada_fields(omada_config: OmadaConfig, legacy: dict[str, Any], key_path: str) -> bool:
+    """Apply migration-only input without overriding accepted settings."""
+    if omada_config.settings_revision or omada_config.intent == "disabled":
+        return False
+    can_write_base = not (omada_config.omada_configured or omada_config.openapi_configured)
 
     changed = False
     if can_write_base and (_omada_configured(legacy) or _openapi_values_present(legacy)):
@@ -235,8 +241,7 @@ def _migrate_omada_settings(
         changed = _apply_openapi_fields(omada_config, legacy, key_path) or changed
 
     if changed:
-        session.add(omada_config)
-        session.commit()
+        omada_config.intent = "enabled"
     return changed
 
 

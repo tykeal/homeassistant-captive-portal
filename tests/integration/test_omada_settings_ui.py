@@ -112,6 +112,14 @@ def authenticated_client(client: TestClient, admin_role_user: AdminUser) -> Test
 class TestOmadaSettingsGet:
     """Tests for GET /admin/omada-settings/."""
 
+    def test_default_get_does_not_save_revision(
+        self, authenticated_client: TestClient, db_session: Session
+    ) -> None:
+        """Rendering defaults must not create an accepted configuration."""
+        assert db_session.get(OmadaConfig, 1) is None
+        assert authenticated_client.get("/admin/omada-settings/").status_code == 200
+        assert db_session.get(OmadaConfig, 1) is None
+
     def test_renders_form(self, authenticated_client: TestClient) -> None:
         """GET returns 200 with form elements."""
         response = authenticated_client.get("/admin/omada-settings/")
@@ -187,6 +195,107 @@ class TestOmadaSettingsPost:
             CSRF token string from cookie.
         """
         return client.cookies.get("csrftoken") or ""
+
+    @pytest.mark.parametrize("mode", ["auto", "legacy", "openapi"])
+    def test_explicit_disable_persists_intent_without_clearing_secrets(
+        self, authenticated_client: TestClient, db_session: Session, mode: str
+    ) -> None:
+        """Disable can be accepted in every mode without a credential test."""
+        db_session.merge(
+            OmadaConfig(
+                encrypted_password="retained-password",
+                encrypted_client_secret="retained-client-secret",
+            )
+        )
+        db_session.commit()
+        with patch(
+            "captive_portal.config.omada_config.build_omada_config", new_callable=AsyncMock
+        ) as probe:
+            response = authenticated_client.post(
+                "/admin/omada-settings/",
+                data={
+                    "csrf_token": self._get_csrf_token(authenticated_client),
+                    "intent": "disabled",
+                    "openapi_mode": mode,
+                },
+                follow_redirects=False,
+            )
+        assert "success" in response.headers["location"]
+        probe.assert_not_awaited()
+        config = db_session.get(OmadaConfig, 1, populate_existing=True)
+        assert config is not None
+        assert config.intent == "disabled"
+        assert config.settings_revision == 1
+        assert config.encrypted_password == "retained-password"
+        assert config.encrypted_client_secret == "retained-client-secret"
+
+    def test_admin_test_failure_does_not_reject_committed_save(
+        self, authenticated_client: TestClient, db_session: Session
+    ) -> None:
+        """An enabled settings revision is accepted even if its admin test fails."""
+        with (
+            patch(
+                "captive_portal.config.omada_config.build_omada_config",
+                new_callable=AsyncMock,
+                return_value=_TEST_RUNTIME,
+            ),
+            patch(
+                "captive_portal.api.routes.omada_settings_ui._test_omada_connection",
+                new_callable=AsyncMock,
+                return_value="error",
+            ),
+            patch(
+                "captive_portal.api.routes.omada_settings_ui.encrypt_credential",
+                return_value="test-ciphertext",
+            ),
+        ):
+            response = authenticated_client.post(
+                "/admin/omada-settings/",
+                data={
+                    "csrf_token": self._get_csrf_token(authenticated_client),
+                    "intent": "enabled",
+                    "controller_url": "https://omada.test:8043",
+                    "username": "operator",
+                    "password": "test-password",
+                    "password_changed": "true",
+                },
+                follow_redirects=False,
+            )
+        assert "success" in response.headers["location"]
+        config = db_session.get(OmadaConfig, 1, populate_existing=True)
+        assert config is not None and config.intent == "enabled"
+        assert config.settings_revision == 1
+
+    def test_omitted_intent_and_rejected_save_keep_settings(
+        self, authenticated_client: TestClient, db_session: Session
+    ) -> None:
+        """Omitting intent preserves disabled; rejection does not replace guest evidence."""
+        from captive_portal.models.omada_guest_status import OmadaGuestStatus
+
+        db_session.merge(OmadaConfig(intent="disabled", settings_revision=1))
+        db_session.commit()
+        form = {
+            "csrf_token": self._get_csrf_token(authenticated_client),
+            "controller_url": "https://omada.example.test",
+        }
+        response = authenticated_client.post(
+            "/admin/omada-settings/", data=form, follow_redirects=False
+        )
+        assert "success=" in response.headers["location"]
+        db_session.add(
+            OmadaGuestStatus(settings_revision=2, runtime_generation="disabled", state="disabled")
+        )
+        db_session.commit()
+        response = authenticated_client.post(
+            "/admin/omada-settings/",
+            data={**form, "intent": "invalid"},
+            follow_redirects=False,
+        )
+        assert "error=" in response.headers["location"]
+        config = db_session.get(OmadaConfig, 1, populate_existing=True)
+        report = db_session.get(OmadaGuestStatus, 1)
+        assert config is not None and config.intent == "disabled"
+        assert report is not None and report.settings_revision == config.settings_revision == 2
 
     def test_saves_valid_settings(
         self,
@@ -371,7 +480,7 @@ class TestOmadaSettingsPost:
         authenticated_client: TestClient,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """POST hides runtime exception details in redirect errors."""
+        """The matching settings page renders a sanitized, revision-fenced error."""
         csrf_token = self._get_csrf_token(authenticated_client)
         caplog.set_level("ERROR", logger="captive_portal.routes.omada_settings")
 
@@ -400,12 +509,16 @@ class TestOmadaSettingsPost:
                 follow_redirects=False,
             )
 
-        expected_error = quote_plus("Settings saved, but Omada configuration could not be applied.")
         location = response.headers.get("location", "")
         assert response.status_code == 303
-        assert f"error={expected_error}" in location
+        assert "error=" not in location and "success=" in location
         assert "password" not in location
         assert "debug" not in location
+        page = authenticated_client.get(location)
+        assert "Settings saved, but Omada configuration could not be applied." in page.text
+        assert "Admin connection test:</strong> Failed" in page.text
+        assert "password=secret" not in page.text
+        assert "debug=true" not in page.text
         assert "password" not in caplog.text
         assert "debug" not in caplog.text
 

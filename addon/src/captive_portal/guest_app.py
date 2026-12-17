@@ -22,7 +22,6 @@ from fastapi import FastAPI
 from fastapi.templating import Jinja2Templates
 
 from captive_portal._version import __version__
-from captive_portal.api.routes import booking_authorize
 from captive_portal.config.settings import AppSettings
 from captive_portal.guest_debug import DebugLoggingMiddleware as _DebugLoggingMiddleware
 from captive_portal.guest_routes import (
@@ -30,11 +29,12 @@ from captive_portal.guest_routes import (
     mount_guest_static,
     register_guest_routes_and_handlers,
 )
+from captive_portal.persistence.database import create_listener_engine as create_db_engine
 from captive_portal.persistence.database import (
-    create_db_engine,
     dispose_engine,
     init_db,
 )
+from captive_portal.services.guest_omada_monitor import supervise_captive_omada
 
 __all__ = ["_DebugLoggingMiddleware", "create_guest_app", "templates"]
 
@@ -112,42 +112,27 @@ def _make_guest_lifespan(
 
         settings.validate_db_path()
 
+        engine = create_db_engine(f"sqlite:///{settings.db_path}")
         try:
-            engine = create_db_engine(f"sqlite:///{settings.db_path}")
             init_db(engine)
             await _run_config_migration(settings, engine)
-            booking_authorize.set_db_engine(engine)
             logger.info("Guest listener database initialized at %s", settings.db_path)
         except Exception:
-            dispose_engine()
+            dispose_engine(engine)
             raise
 
-        # Configure Omada controller integration (from DB)
+        app.state.db_engine = engine
+        # Captive Omada settings are owned by the checked lifespan worker.
+        app.state.omada_config = None
         from sqlmodel import Session as _Session
         from sqlmodel import select as _select
-
-        from captive_portal.config.omada_config import build_omada_config
-        from captive_portal.models.omada_config import OmadaConfig as _OmadaConfig
-
-        _omada_sess = _Session(engine)
-        try:
-            from typing import Any as _Any
-
-            _stmt: _Any = _select(_OmadaConfig).where(_OmadaConfig.id == 1)
-            _db_omada: _OmadaConfig | None = _omada_sess.exec(_stmt).first()
-            if _db_omada and (_db_omada.omada_configured or _db_omada.openapi_configured):
-                app.state.omada_config = await build_omada_config(_db_omada, logger)
-            else:
-                app.state.omada_config = None
-        finally:
-            _omada_sess.close()
 
         # Load guest_external_url from DB (PortalConfig)
         from captive_portal.models.portal_config import PortalConfig as _PortalConfig
 
         _portal_sess = _Session(engine)
         try:
-            _pstmt: _Any = _select(_PortalConfig).where(_PortalConfig.id == 1)
+            _pstmt: Any = _select(_PortalConfig).where(_PortalConfig.id == 1)
             _portal: _PortalConfig | None = _portal_sess.exec(_pstmt).first()
             guest_url = _portal.guest_external_url if _portal else ""
             app.state.guest_external_url = guest_url
@@ -161,14 +146,11 @@ def _make_guest_lifespan(
         finally:
             _portal_sess.close()
 
-        if app.state.omada_config:
-            logger.info("Omada controller configured.")
-        else:
-            logger.info("Omada controller not configured — controller calls will be skipped")
+        async with supervise_captive_omada(app.state, engine, publish=True):
+            yield
 
-        yield
-
-        dispose_engine()
+        app.state.db_engine = None
+        dispose_engine(engine)
         logger.info("Guest listener database connections closed.")
 
     return lifespan

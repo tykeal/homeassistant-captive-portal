@@ -50,6 +50,8 @@ class OmadaControllerAdapter(Protocol):
         vid: str | None = None,
         ssid_name: str | None = None,
         radio_id: str | None = None,
+        *,
+        require_confirmation: bool = False,
     ) -> dict[str, Any]:
         """Deauthorize a guest device by MAC.
 
@@ -61,6 +63,7 @@ class OmadaControllerAdapter(Protocol):
             vid: Optional legacy Gateway VLAN identifier.
             ssid_name: Optional legacy EAP SSID context.
             radio_id: Optional legacy EAP radio identifier.
+            require_confirmation: Require a positive one-shot controller reply.
 
         Returns:
             Controller revocation mapping compatible with existing flows.

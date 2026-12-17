@@ -212,6 +212,15 @@ outcome at each step.
   controller confirms access. Controller-related deferrals and failures MUST
   be distinguishable from successes in audit records without disclosing
   credentials.
+- **FR-009**: A captive write MUST have durable cleanup evidence before
+  dispatch. If the controller confirms authorization but the portal cannot
+  finalize it, cleanup MUST retry on the pinned controller, backend, and
+  site after restart. A pending cleanup MUST NOT interrupt a newer valid
+  authorization or an in-flight captive reservation on the same device.
+  Once cleanup claims a device, neither listener may start a conflicting
+  authorization until revocation is confirmed. Disable stops new admissions
+  but MUST NOT discard the credentials needed for expiry or revocation of
+  existing access. Persist only encrypted credentials for this work.
 
 ### Key Entities
 
@@ -270,7 +279,10 @@ outcome at each step.
 - Scope covers the captive portal's network authorization for both code types
   and operator-visible Omada status. The separate programmatic booking
   record interface and unrelated settings, expiry, and revocation behavior
-  are not redesigned.
+  are not redesigned. Normal expiry and operator revocation preserve the
+  pinned target for new captive grants. Earlier records without pins use
+  the last enabled settings while disabled; their historical controller
+  and site cannot be inferred if they differ from those settings.
 - Repair or reclassification of already-stored stale `ACTIVE` grants,
   recovery of already-consumed voucher uses, and a `support/v0.4` backport are
   out of scope.

@@ -479,13 +479,9 @@ OmadaAuthenticationError: Session cookie not found in response
 
 ### Authorization Rejected by Controller
 
-**Symptom:** Grant is created in the portal database, but the Omada controller
-rejects the authorization request.
-
-```
-OmadaClientError: Client error 400: Invalid parameter
-OmadaClientError: Client error 403: Insufficient privileges
-```
+**Symptom:** The guest portal says access could not be granted. A captive
+attempt refused by Omada does not activate a grant or consume a voucher use.
+An admin test can pass even when the controller rejects a particular device.
 
 **Diagnostics:**
 
@@ -495,29 +491,24 @@ OmadaClientError: Client error 403: Insufficient privileges
    privilege for the target site.
 3. Confirm the MAC address format is correct (`AA:BB:CC:DD:EE:FF`).
 
-### Retry Exhaustion
+### Guest Status Pending or Unavailable
 
-**Symptom:**
+Open the **Omada** admin page and check **Guest status** separately from
+**Admin connection test**. For **Pending**, wait briefly and refresh. If the
+status is **Unavailable**, check that the guest listener can reach the
+controller and that the configured site and credentials are correct. A
+healthy controller can be detected again without restarting or saving.
 
-```
-OmadaRetryExhaustedError: Server error after 3 attempts: 502
-OmadaRetryExhaustedError: Exhausted 3 attempts
-```
+**Settings applied; guest access not yet verified** means the supported
+checks passed, not that any device has been granted access. **Guest access
+confirmed** means a real authorization succeeded, not that all future
+attempts will succeed. With **Not Configured** or **Disabled**, users can
+still manage codes and bookings, but the captive portal cannot grant Wi-Fi.
 
-**Cause:** The controller returned 5xx errors or connection failures on all
-retry attempts (exponential backoff: 2s, 4s, 8s…).
-
-**Solutions:**
-
-1. Check the Omada controller's health — it may be overloaded or restarting.
-2. Check the controller's system logs for internal errors.
-3. If the controller is under maintenance, the retry queue service will
-   automatically re-attempt failed operations once the controller recovers.
-4. Monitor the retry queue in logs:
-
-   ```bash
-   docker logs captive-portal 2>&1 | grep "Retry\|retry\|Enqueued"
-   ```
+The add-on does not automatically replay a captive authorization when a
+reply is lost or ambiguous. After recovery, the guest can retry with the
+same still-eligible code and device. An unconfirmed attempt does not consume
+a voucher use.
 
 ---
 
