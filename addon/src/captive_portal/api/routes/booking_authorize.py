@@ -11,7 +11,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.engine import Engine
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from captive_portal.models.access_grant import AccessGrant
 from captive_portal.models.ha_integration_config import HAIntegrationConfig
@@ -166,8 +166,11 @@ async def authorize_booking(
             detail=f"Booking has ended. End time: {effective_end.isoformat()}",
         )
 
-    # Check for existing grant (idempotency)
-    check_stmt: Any = select(AccessGrant).where(AccessGrant.booking_ref == request.booking_code)
+    # A pending captive reservation is not a programmatic authorization record.
+    check_stmt: Any = select(AccessGrant).where(
+        AccessGrant.booking_ref == request.booking_code,
+        col(AccessGrant.reservation_deadline_utc).is_(None),
+    )
     existing_grant = cast(AccessGrant | None, session.exec(check_stmt).first())
 
     if existing_grant:

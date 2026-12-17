@@ -83,4 +83,4 @@ CP_LOG_LEVEL=debug CP_DB_PATH=./dev.db CP_SESSION_IDLE_TIMEOUT=60 \
 | `omada_client_secret` | `CP_OMADA_CLIENT_SECRET` | empty | Optional OpenAPI app Client Secret; never logged and encrypted at rest |
 | `omada_openapi_mode` | `CP_OMADA_OPENAPI_MODE` | `auto` | `auto`, `openapi`, or `legacy` |
 
-These values follow the same precedence as other migration-only settings: add-on option, then environment variable, then default. Existing legacy-only deployments require no action and continue to select legacy. Backend changes made in the admin process are reloaded there immediately; restart the add-on for the separate guest listener to adopt the new selected backend.
+These values follow the same precedence as other migration-only settings: add-on option, then environment variable, then default. They do not overwrite Omada settings already saved in the admin UI. Existing legacy-only deployments require no action. Save backend changes on the **Omada** page; both captive listeners check the new settings without restarting the add-on.

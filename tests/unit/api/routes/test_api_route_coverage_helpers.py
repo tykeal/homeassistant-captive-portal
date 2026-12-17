@@ -25,7 +25,6 @@ from captive_portal.api.routes.guest_authorization.context import (
 )
 from captive_portal.api.routes.guest_authorization.orchestration import (
     _dispatch_authorization_decision,
-    _resolve_omada_adapter,
 )
 from captive_portal.api.routes.guest_authorization.vouchers import authorize_voucher
 from captive_portal.api.routes.integrations_helpers import (
@@ -309,6 +308,7 @@ def test_validate_omada_form_rejects_edge_cases() -> None:
 @pytest.mark.asyncio
 async def test_omada_connection_handles_runtime_backends(monkeypatch: pytest.MonkeyPatch) -> None:
     """Omada connection testing covers OpenAPI and legacy outcomes."""
+    assert await omada_settings_helpers.test_omada_connection(SimpleNamespace()) is None
     runtime = OmadaRuntimeConfig(
         selected_backend="openapi",
         selection_reason="test",
@@ -356,19 +356,22 @@ async def test_omada_connection_handles_runtime_backends(monkeypatch: pytest.Mon
 @pytest.mark.asyncio
 async def test_rebuild_runtime_after_save_reports_failures(monkeypatch: pytest.MonkeyPatch) -> None:
     """Runtime rebuild reports builder, empty config, and connection failures."""
-    config = OmadaConfig(id=1, controller_url="https://omada.test:8043")
-    state = SimpleNamespace(grant_expiry_service=SimpleNamespace(omada_config="old"))
+    config = OmadaConfig(
+        id=1,
+        intent="enabled",
+        controller_url="https://omada.test:8043",
+        username="operator",
+        encrypted_password="test-ciphertext",
+    )
 
     async def no_runtime(config: OmadaConfig, logger: Any) -> None:
         """Return no runtime config from the fake builder."""
         return
 
     monkeypatch.setattr("captive_portal.config.omada_config.build_omada_config", no_runtime)
-    assert await omada_settings_helpers.rebuild_runtime_after_save(config, state) == (
-        omada_settings_helpers.OMADA_CONFIGURATION_ERROR
-    )
-    assert state.omada_config is None
-    assert state.grant_expiry_service.omada_config is None
+    result = await omada_settings_helpers.rebuild_runtime_after_save(config)
+    assert result.error == omada_settings_helpers.OMADA_CONFIGURATION_ERROR
+    assert result.runtime is None
 
     async def runtime(config: OmadaConfig, logger: Any) -> object:
         """Return a fake runtime config from the fake builder."""
@@ -379,19 +382,16 @@ async def test_rebuild_runtime_after_save_reports_failures(monkeypatch: pytest.M
         return "error"
 
     monkeypatch.setattr("captive_portal.config.omada_config.build_omada_config", runtime)
-    assert (
-        await omada_settings_helpers.rebuild_runtime_after_save(config, state, connection_error)
-        == omada_settings_helpers.OMADA_CONNECTION_ERROR
-    )
+    result = await omada_settings_helpers.rebuild_runtime_after_save(config, connection_error)
+    assert result.error == omada_settings_helpers.OMADA_CONNECTION_ERROR
 
     async def raises(config: OmadaConfig, logger: Any) -> object:
         """Raise a builder failure from the fake builder."""
         raise RuntimeError("boom")
 
     monkeypatch.setattr("captive_portal.config.omada_config.build_omada_config", raises)
-    assert await omada_settings_helpers.rebuild_runtime_after_save(config, state) == (
-        omada_settings_helpers.OMADA_CONFIGURATION_ERROR
-    )
+    result = await omada_settings_helpers.rebuild_runtime_after_save(config)
+    assert result.error == omada_settings_helpers.OMADA_CONFIGURATION_ERROR
 
 
 def test_voucher_common_parses_errors_and_messages() -> None:
@@ -647,22 +647,9 @@ async def test_context_denials_and_success_audit() -> None:
 
 
 @pytest.mark.asyncio
-async def test_orchestration_dispatch_and_adapter_resolution(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Orchestration helpers cover fallback and invalid-code branches."""
+async def test_orchestration_dispatch_rejects_invalid_codes() -> None:
+    """Orchestration rejects invalid codes before captive admission."""
     request = _request()
-
-    def factory_with_request(request: Request) -> None:
-        """Factory accepting the request returns no adapter."""
-        return
-
-    def factory_without_request() -> None:
-        """Factory without request exercises TypeError fallback."""
-        return
-
-    assert _resolve_omada_adapter(factory_with_request, request) is None
-    assert _resolve_omada_adapter(factory_without_request, request) is None
 
     flow_context = context.GuestAuthorizationContext(client_ip="198.51.100.7")
     dependencies = context.GuestAuthorizationDependencies(

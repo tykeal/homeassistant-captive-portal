@@ -12,6 +12,10 @@ from urllib.parse import urljoin
 
 import httpx
 
+from captive_portal.controllers.tp_omada.authorization_reply import (
+    OmadaAuthorizationTransportError,
+    decode_authorization_reply,
+)
 from captive_portal.controllers.tp_omada.base_client import (
     OmadaAuthenticationError,
     OmadaClientError,
@@ -277,6 +281,18 @@ class OpenApiClient:
         """
         return await self._request("POST", path, json_body=json_body)
 
+    async def post_authorization(self, path: str) -> dict[str, Any]:
+        """Acquire authentication, then dispatch the authorization POST once."""
+        async with self:
+            try:
+                headers = await self.auth_headers()
+                response = await self._active_client().post(self._url(path), headers=headers)
+            except httpx.RequestError as exc:
+                raise OmadaAuthorizationTransportError(
+                    "Controller authorization transport failed"
+                ) from exc
+        return decode_authorization_reply(response)
+
     async def _request(
         self,
         method: str,
@@ -387,9 +403,11 @@ class OpenApiClient:
             OmadaClientError: If the response is invalid or failed.
         """
         try:
-            data: dict[str, Any] = response.json()
+            data = response.json()
         except ValueError as exc:
             raise OmadaClientError("OpenAPI response was not valid JSON") from exc
+        if not isinstance(data, dict):
+            raise OmadaClientError("Invalid OpenAPI response")
         if data.get("errorCode", 0) != 0:
             code = data.get("errorCode")
             raise OmadaClientError(

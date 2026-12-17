@@ -38,8 +38,6 @@ from captive_portal.api.routes.guest_authorization.orchestration import (
     _handle_get_submission,
     _process_authorization,
 )
-from captive_portal.controllers.tp_omada.adapter_protocol import OmadaControllerAdapter
-from captive_portal.controllers.tp_omada.dependencies import get_omada_adapter
 from captive_portal.models.portal_config import PortalConfig
 from captive_portal.persistence.database import get_session
 from captive_portal.security.hmac_csrf import HMACCSRFProtection
@@ -156,7 +154,6 @@ def _get_submission_providers(request: Request) -> GuestGetSubmissionProviders:
     return GuestGetSubmissionProviders(
         audit_service_factory=overrides.get(get_audit_service, get_audit_service),
         portal_config_factory=overrides.get(get_portal_config_dep, get_portal_config_dep),
-        omada_adapter_factory=overrides.get(get_omada_adapter, get_omada_adapter),
         rate_limiter_factory=overrides.get(RateLimiter, RateLimiter),
         code_service_factory=overrides.get(UnifiedCodeService, UnifiedCodeService),
         redirect_validator_factory=overrides.get(RedirectValidator, RedirectValidator),
@@ -263,7 +260,6 @@ async def handle_authorization(
     session: Session = Depends(get_session),
     audit_service: AuditService = Depends(get_audit_service),
     portal_config: PortalConfig = Depends(get_portal_config_dep),
-    omada_adapter: OmadaControllerAdapter | None = Depends(get_omada_adapter),
 ) -> RedirectResponse:
     """Process guest authorization code via POST submission.
 
@@ -284,7 +280,6 @@ async def handle_authorization(
         session: Database session.
         audit_service: Audit logging service.
         portal_config: Portal configuration.
-        omada_adapter: Optional Omada controller adapter.
 
     Returns:
         RedirectResponse to success page or original destination.
@@ -320,7 +315,6 @@ async def handle_authorization(
             session=session,
             audit_service=audit_service,
             portal_config=portal_config,
-            omada_adapter=omada_adapter,
         ),
         csrf=_guest_csrf,
     )

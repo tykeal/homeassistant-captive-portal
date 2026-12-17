@@ -123,11 +123,10 @@ def _check_booking_window(
 
 def _create_booking_grant(
     *,
-    session: Session,
     grant_input: BookingGrantInput,
 ) -> AccessGrant:
-    """Create and persist a booking access grant using current field rules."""
-    grant = AccessGrant(
+    """Create a booking candidate without persisting it before reservation."""
+    return AccessGrant(
         mac=grant_input.mac_address,
         device_id=grant_input.mac_address,
         booking_ref=grant_input.booking_identifier,
@@ -137,11 +136,6 @@ def _create_booking_grant(
         end_utc=ceil_to_minute(grant_input.effective_end),
         status=GrantStatus.PENDING,
     )
-    grant_repo = AccessGrantRepository(session)
-    grant_repo.add(grant)
-    session.commit()
-    session.refresh(grant)
-    return grant
 
 
 def _ensure_no_duplicate_grant(
@@ -317,10 +311,7 @@ async def authorize_booking(
             mac_address=decision_context.mac_address,
             normalized_code=validation_result.normalized_code,
         )
-        if decision_context.before_write is not None:
-            await decision_context.before_write()
         grant = _create_booking_grant(
-            session=session,
             grant_input=_booking_grant_input(
                 validation_result=validation_result,
                 decision_context=decision_context,
@@ -328,6 +319,9 @@ async def authorize_booking(
                 window=window,
             ),
         )
+        if decision_context.captive_attempt is not None:
+            session.rollback()
+            grant = await decision_context.captive_attempt.reserve_booking(grant)
     except BookingNotFoundError as exc:
         await _raise_booking_http_error(
             audit_context=audit_context,

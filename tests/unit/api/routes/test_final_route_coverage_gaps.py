@@ -33,6 +33,7 @@ from captive_portal.api.routes.guest_authorization import context as guest_conte
 from captive_portal.api.routes.guest_authorization import controller as guest_controller
 from captive_portal.api.routes.guest_authorization import form as guest_form
 from captive_portal.api.routes.guest_authorization import orchestration as guest_orchestration
+from captive_portal.api.routes.guest_authorization.captive_request import CaptiveRequestError
 from captive_portal.api.routes.vouchers_purge_ui import purge_confirm as _purge_confirm
 from captive_portal.controllers.tp_omada.dependencies import get_omada_adapter
 from captive_portal.controllers.tp_omada.legacy_adapter import OmadaLegacyAdapter
@@ -48,7 +49,7 @@ from captive_portal.security.session_middleware import require_admin
 from captive_portal.services.audit_service import AuditService
 from captive_portal.services.grant_service import GrantOperationError
 from captive_portal.services.redirect_validator import RedirectValidator
-from captive_portal.services.unified_code_service import CodeType, UnifiedCodeService
+from captive_portal.services.unified_code_service import UnifiedCodeService
 
 _ADMIN_ID = UUID("00000000-0000-4000-8000-000000000200")
 
@@ -428,9 +429,9 @@ async def test_guest_authorization_helpers_cover_failure_paths(
         client_ip="192.0.2.5",
         mac_address="AA:BB:CC:DD:EE:FF",
         grant=failed_grant,
-        error_detail="down",
+        reason="omada_systemic_failure",
     )
-    assert audit.log_calls[-1]["meta"]["error"] == "controller_authorization_failed"
+    assert audit.log_calls[-1]["meta"]["error"] == "omada_systemic_failure"
 
     legacy = OmadaLegacyAdapter(cast(Any, object()), site_id="Default")
     guest_controller.apply_legacy_site_override(legacy, "686982d482171c5562624ad1")
@@ -456,11 +457,6 @@ async def test_guest_authorization_helpers_cover_failure_paths(
     db_session.commit()
     db_session.refresh(failed_grant)
 
-    async def failed_authorize(**kwargs: Any) -> tuple[AccessGrant, str]:
-        """Return a failed controller grant."""
-        return failed_grant, "controller down"
-
-    monkeypatch.setattr(guest_orchestration, "authorize_with_controller", failed_authorize)
     dependencies = guest_context.GuestAuthorizationDependencies(
         rate_limiter=cast(RateLimiter, object()),
         unified_code_service=cast(UnifiedCodeService, object()),
@@ -470,23 +466,16 @@ async def test_guest_authorization_helpers_cover_failure_paths(
         portal_config=PortalConfig(id=1),
         omada_adapter=None,
     )
-    decision = guest_context.AuthorizationDecisionResult(
-        grant=failed_grant,
-        code_type=CodeType.VOUCHER,
-        target_type="voucher",
-        target_id="CODE123",
-    )
     flow_context = guest_context.GuestAuthorizationContext(
         client_ip="192.0.2.5",
         mac_address="AA:BB:CC:DD:EE:FF",
     )
     with pytest.raises(HTTPException) as controller_failure:
-        await guest_orchestration._finalize_controller_authorization(
-            request=_request(),
-            omada_params=guest_context.GuestOmadaParams(),
-            dependencies=dependencies,
-            flow_context=flow_context,
-            decision=decision,
+        await guest_orchestration._raise_controller_failure(
+            _request(),
+            dependencies,
+            flow_context,
+            CaptiveRequestError("omada_systemic_failure"),
         )
     assert controller_failure.value.status_code == 502
 

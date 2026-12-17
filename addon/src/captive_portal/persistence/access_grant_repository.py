@@ -2,13 +2,26 @@
 # SPDX-License-Identifier: Apache-2.0
 """Access grant repository implementation."""
 
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
+from sqlalchemy import and_, or_
+from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import col, select
 
-from captive_portal.models.access_grant import AccessGrant
+from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.persistence.repository_base import BaseRepository
+
+
+def _counted_grant(now: datetime, *, include_leases: bool = True) -> ColumnElement[bool]:
+    """Keep original pending records and only count captive leases while live."""
+    deadline = col(AccessGrant.reservation_deadline_utc)
+    pending = or_(deadline.is_(None), deadline > now) if include_leases else deadline.is_(None)
+    return or_(
+        col(AccessGrant.status) == GrantStatus.ACTIVE,
+        and_(col(AccessGrant.status) == GrantStatus.PENDING, pending),
+    )
 
 
 class AccessGrantRepository(BaseRepository[AccessGrant]):
@@ -48,44 +61,55 @@ class AccessGrantRepository(BaseRepository[AccessGrant]):
         results: list[AccessGrant] = list(self.session.exec(statement).all())
         return results
 
-    def find_pending_or_active_by_mac(self, mac: str) -> list[AccessGrant]:
+    def find_pending_or_active_by_mac(
+        self, mac: str, *, now: datetime | None = None
+    ) -> list[AccessGrant]:
         """Find pending or active grants for MAC address.
 
         Args:
             mac: Device MAC address.
+            now: Time to use for evaluating reservation leases.
 
         Returns:
             List of pending or active grants.
         """
-        from captive_portal.models.access_grant import GrantStatus
-
         statement: Any = (
             select(AccessGrant)
             .where(AccessGrant.mac == mac)
-            .where(col(AccessGrant.status).in_([GrantStatus.PENDING, GrantStatus.ACTIVE]))
+            .where(_counted_grant(now or datetime.now(UTC)))
         )
         results: list[AccessGrant] = list(self.session.exec(statement).all())
         return results
 
-    def count_active_by_voucher_code(self, code: str) -> int:
+    def count_active_by_voucher_code(
+        self,
+        code: str,
+        *,
+        now: datetime | None = None,
+        include_leases: bool = True,
+        exclude: UUID | None = None,
+    ) -> int:
         """Count active or pending grants for a voucher code.
 
         Args:
             code: Voucher code to count grants for.
+            now: Time to use for evaluating reservation leases.
+            include_leases: Count live captive reservations too.
+            exclude: Grant already owned by the caller, if any.
 
         Returns:
             Number of grants with status pending or active.
         """
         from sqlalchemy import func
 
-        from captive_portal.models.access_grant import GrantStatus
-
         statement: Any = (
             select(func.count())
             .select_from(AccessGrant)
             .where(AccessGrant.voucher_code == code)
-            .where(col(AccessGrant.status).in_([GrantStatus.PENDING, GrantStatus.ACTIVE]))
+            .where(_counted_grant(now or datetime.now(UTC), include_leases=include_leases))
         )
+        if exclude is not None:
+            statement = statement.where(AccessGrant.id != exclude)
         result: int = self.session.exec(statement).one()
         return result
 
@@ -103,12 +127,10 @@ class AccessGrantRepository(BaseRepository[AccessGrant]):
 
         from sqlalchemy import func
 
-        from captive_portal.models.access_grant import GrantStatus
-
         statement: Any = (
             select(AccessGrant.voucher_code, func.count())
             .where(col(AccessGrant.voucher_code).in_(codes))
-            .where(col(AccessGrant.status).in_([GrantStatus.PENDING, GrantStatus.ACTIVE]))
+            .where(_counted_grant(datetime.now(UTC)))
             .group_by(AccessGrant.voucher_code)
         )
         rows = self.session.exec(statement).all()

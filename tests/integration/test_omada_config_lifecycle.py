@@ -10,7 +10,11 @@ adapter instances.
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
+from dataclasses import replace
 from pathlib import Path
+from threading import Event
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -18,12 +22,17 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlalchemy.engine import Connection, Engine
-from sqlmodel import Session
+from sqlmodel import Session, create_engine
 
+from captive_portal.api.routes import omada_settings_ui
+from captive_portal.api.routes.omada_settings_helpers import OmadaFormData
 from captive_portal.config.settings import AppSettings
 from captive_portal.controllers.tp_omada.dependencies import get_omada_adapter
 from captive_portal.models.admin_user import AdminRole, AdminUser
+from captive_portal.persistence.database import init_db
+from captive_portal.persistence.omada_reload_repository import read_settings
 from captive_portal.security.password_hashing import hash_password
+from captive_portal.services.config_migration import _migrate_omada_settings
 
 from .conftest import extract_csrf_token
 from .omada_reload_harness import Listener, listeners
@@ -50,9 +59,12 @@ async def test_real_route_sessions_are_app_local(tmp_path: Path, guest_stops_fir
     queries: dict[str, set[Engine]] = {"omada_config": set(), "voucher": set()}
     disposed: list[Engine] = []
     initialized: list[Engine] = []
+    route_query = ContextVar("route_query", default=False)
 
     def observe_query(conn: Connection, clause: Any, *_args: Any) -> None:
         """Record engines issuing relevant SELECT statements."""
+        if not route_query.get():
+            return
         for table, engines in queries.items():
             if re.search(rf"\bFROM {table}\b", str(clause)):
                 engines.add(conn.engine)
@@ -84,6 +96,7 @@ async def test_real_route_sessions_are_app_local(tmp_path: Path, guest_stops_fir
                 json={"username": "reloadadmin", "password": "Test-password123"},
             )
             assert login.status_code == 200
+            route_query.set(True)
             for engines in queries.values():
                 engines.clear()
             response = await ingress.client.get("/admin/omada-settings/")
@@ -150,3 +163,88 @@ class TestOmadaConfigLifecycle:
         with TestClient(app) as client:
             resp = client.get("/api/live")
             assert resp.status_code == 200
+
+
+@pytest.mark.parametrize("competitor", ["save", "startup"])
+def test_locked_form_save_orders_competing_writer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, competitor: str
+) -> None:
+    """Block under the writer lock while a second save or stale import starts."""
+    url = f"sqlite:///{tmp_path / 'race.sqlite'}"
+    first, second = create_engine(url), create_engine(url)
+    init_db(first)
+    locked, began_second, release = Event(), Event(), Event()
+    form = OmadaFormData(
+        controller_url="https://current.example.test",
+        username="operator",
+        client_id="api-client",
+        controller_id="",
+        password="updated-password",
+        password_changed="true",
+        openapi_mode="auto",
+        client_secret="updated-secret",
+        client_secret_changed="true",
+        intent="disabled",
+    )
+    omitted = replace(form, password="", password_changed="false", client_secret="")
+
+    def encrypt(value: str) -> str:
+        """Pause the first save while it owns the SQLite writer lock."""
+        locked.set()
+        assert release.wait(5)
+        return f"encrypted-{value}"
+
+    def observe_write(_connection: Connection, _cursor: Any, statement: str, *_args: Any) -> None:
+        """Signal when the independent writer attempts to acquire the lock."""
+        if statement == "BEGIN IMMEDIATE":
+            began_second.set()
+
+    def save() -> int:
+        """Commit a form containing updated credentials."""
+        with Session(first) as session:
+            return omada_settings_ui._save_form(session, form).settings_revision
+
+    def compete() -> int | bool:
+        """Attempt either the identical save with omitted secrets or stale import."""
+        with Session(second) as session:
+            if competitor == "save":
+                return omada_settings_ui._save_form(session, omitted).settings_revision
+            return _migrate_omada_settings(
+                {
+                    "omada_controller_url": "https://stale.example.test",
+                    "omada_username": "stale-operator",
+                    "omada_password": "stale-password",
+                    "omada_client_id": "stale-client",
+                    "omada_client_secret": "stale-secret",
+                },
+                session,
+                str(tmp_path / "key"),
+            )
+
+    monkeypatch.setattr(omada_settings_ui, "encrypt_credential", encrypt)
+    event.listen(second, "before_cursor_execute", observe_write)
+    try:
+        with ThreadPoolExecutor(2) as pool:
+            accepted = pool.submit(save)
+            try:
+                assert locked.wait(5)
+                other = pool.submit(compete)
+                assert began_second.wait(5)
+                assert not other.done()
+            finally:
+                release.set()
+            assert accepted.result(timeout=5) == 1
+            outcome = other.result(timeout=5)
+            if competitor == "save":
+                assert outcome == 2
+            else:
+                assert outcome is False
+        current, _ = read_settings(second)
+        assert current.settings_revision == (2 if competitor == "save" else 1)
+        assert current.intent == "disabled"
+        assert current.controller_url == form.controller_url
+        assert current.encrypted_password == "encrypted-updated-password"
+        assert current.encrypted_client_secret == "encrypted-updated-secret"
+    finally:
+        first.dispose()
+        second.dispose()

@@ -1,0 +1,490 @@
+# SPDX-FileCopyrightText: 2026 Andrew Grimberg <tykeal@bardicgrove.org>
+# SPDX-License-Identifier: Apache-2.0
+"""Verify that captive submission succeeds only after positive controller authorization."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from functools import partial
+from pathlib import Path
+from threading import Event
+from typing import Any
+
+import pytest
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
+from sqlmodel import Session, select
+
+from captive_portal.api.routes.guest_authorization import captive_request
+from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
+from captive_portal.controllers.tp_omada.authorization_reply import (
+    OmadaAuthorizationTransportError,
+    OmadaAuthorizationUnconfirmed,
+)
+from captive_portal.controllers.tp_omada.base_client import OmadaClientError
+from captive_portal.controllers.tp_omada.legacy_adapter import OmadaLegacyAdapter
+from captive_portal.models.access_grant import AccessGrant, GrantStatus
+from captive_portal.models.audit_log import AuditLog
+from captive_portal.models.omada_config import OmadaConfig
+from captive_portal.models.voucher import Voucher, VoucherStatus
+from captive_portal.persistence.omada_reload_repository import read_settings, save_settings
+from captive_portal.services import guest_omada_monitor as module
+from captive_portal.services.audit_service import AuditService
+from captive_portal.services.captive_attempt_service import CaptiveAttemptService
+
+from .omada_reload_harness import listeners
+from .test_omada_guest_reload import _seed_codes, _submit_code
+
+
+async def _probe(config: OmadaConfig) -> OmadaRuntimeConfig | None:
+    """Supply checked runtime evidence for a defined fake controller."""
+    if not config.controller_url:
+        return None
+    return OmadaRuntimeConfig(
+        selected_backend="legacy",
+        selection_reason="fake",
+        base_url=config.controller_url,
+        controller_id="0123456789ab",
+        site_name="Default",
+        verify_ssl=True,
+    )
+
+
+async def _hold_ticks(_monitor: module.GuestOmadaMonitor) -> None:
+    """Leave observation to this test while exercising both real lifespans."""
+    await asyncio.Event().wait()
+
+
+def _enable(config: OmadaConfig) -> bool:
+    """Save an eligible fake controller revision."""
+    config.intent = "enabled"
+    config.controller_url = "https://controller.example.test"
+    return True
+
+
+def _assert_unconsumed(engine: Engine, code: str) -> None:
+    """Prove a failed attempt did not activate a grant or start voucher accounting."""
+    with Session(engine) as session:
+        grants = session.exec(select(AccessGrant)).all()
+        assert all(
+            grant.status not in {GrantStatus.ACTIVE, GrantStatus.PENDING} for grant in grants
+        )
+        voucher = session.get(Voucher, code)
+        if voucher is not None:
+            assert voucher.status == VoucherStatus.UNUSED
+            assert voucher.redeemed_count == 0
+            assert voucher.activated_utc is None
+            assert voucher.last_redeemed_utc is None
+
+
+def _assert_audit(engine: Engine, reason: str | None) -> None:
+    """Keep the captive audit reason stable without storing raw errors."""
+    with Session(engine) as session:
+        audit = session.exec(select(AuditLog).where(AuditLog.action == "guest.authorize")).all()
+        assert [entry.meta.get("error") for entry in audit if entry.meta] == (
+            [] if reason is None else [reason]
+        )
+        assert all("private-" not in str(entry.meta) for entry in audit)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["GET", "POST"])
+@pytest.mark.parametrize("codes", [("INTENT01", "INTENT02"), ("0123", "4567")])
+async def test_unset_partial_and_disabled_settings_never_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, codes: tuple[str, str]
+) -> None:
+    """Keep both listeners fail closed for empty, incomplete and disabled settings."""
+    probes: list[str] = []
+
+    async def probe(config: OmadaConfig) -> OmadaRuntimeConfig | None:
+        """Only enabled configurations are eligible for a real supported check."""
+        probes.append(config.intent)
+        return await _probe(config)
+
+    async def unexpected_dispatch(*_args: object, **_kwargs: object) -> None:
+        """Fail if any of the unready states attempts to authorize."""
+        pytest.fail("unready captive state must not dispatch")
+
+    monkeypatch.setattr(module, "build_checked_omada_config", probe)
+    monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
+    monkeypatch.setattr(OmadaLegacyAdapter, "authorize", unexpected_dispatch)
+    async with listeners(tmp_path / "captive-intent.sqlite") as (ingress, guest):
+        engine = ingress.app.state.db_engine
+        with Session(engine) as session:
+            _seed_codes(session, codes)
+        for intent, state in (
+            ("unset", "not_configured"),
+            ("enabled", "unavailable"),
+            ("disabled", "disabled"),
+        ):
+            with Session(engine) as session:
+                assert save_settings(session, partial(_set_intent, intent=intent)) is not None
+            for listener in (guest, ingress):
+                await listener.app.state.captive_omada.poll()
+                assert await _submit_code(listener, method, codes[0]) == 503
+            assert _report_state(engine) == state
+            _assert_unconsumed(engine, codes[0])
+        assert probes == ["enabled", "enabled"]
+
+
+def _set_intent(config: OmadaConfig, intent: str) -> bool:
+    """Save intentional but incomplete settings for the fail-closed matrix."""
+    config.intent = intent
+    return True
+
+
+def _report_state(engine: Engine) -> str:
+    """Read the status published exclusively by the guest runtime."""
+    _, report = read_settings(engine)
+    assert report is not None and not report.access_confirmed
+    return report.state
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cutover", ["before_reserve", "after_reserve", "busy", "duplicate"])
+async def test_booking_admission_is_fenced_before_controller_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cutover: str
+) -> None:
+    """Block bookings after a settings cutover or loss of the pinned runtime."""
+    loop = asyncio.get_running_loop()
+    waiting, resume = asyncio.Event(), Event()
+    reserve = CaptiveAttemptService.reserve_booking
+
+    def held_reserve(
+        service: CaptiveAttemptService, grant: AccessGrant, **kwargs: Any
+    ) -> AccessGrant:
+        """Stop either side of the reservation transaction, never holding its SQL lock."""
+        if cutover == "after_reserve":
+            grant = reserve(service, grant, **kwargs)
+        loop.call_soon_threadsafe(waiting.set)
+        assert resume.wait(3)
+        return grant if cutover == "after_reserve" else reserve(service, grant, **kwargs)
+
+    async def unexpected_dispatch(*_args: object, **_kwargs: object) -> None:
+        """Fail if a stale snapshot is selected for the write."""
+        pytest.fail("stale captive state must not dispatch")
+
+    monkeypatch.setattr(module, "build_checked_omada_config", _probe)
+    monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
+    monkeypatch.setattr(OmadaLegacyAdapter, "authorize", unexpected_dispatch)
+    monkeypatch.setattr(CaptiveAttemptService, "reserve_booking", held_reserve)
+    codes = ("0123", "4567")
+    async with listeners(tmp_path / "captive-cutover.sqlite") as (ingress, guest):
+        engine = ingress.app.state.db_engine
+        with Session(engine) as session:
+            assert save_settings(session, _enable) is not None
+            _seed_codes(session, codes)
+        monitor = guest.app.state.captive_omada
+        await monitor.poll()
+        old = monitor.snapshot
+        assert old is not None
+        task = asyncio.create_task(_submit_code(guest, "POST", codes[0]))
+        try:
+            await asyncio.wait_for(waiting.wait(), 2)
+            if cutover == "before_reserve":
+                with Session(engine) as session:
+                    assert save_settings(session, _enable) is not None
+            elif cutover == "after_reserve":
+                await monitor.invalidate(old)
+            else:
+                _insert_competing_booking(engine, codes[0], cutover)
+        finally:
+            resume.set()
+            assert await task == (409 if cutover == "duplicate" else 503)
+        with Session(engine) as session:
+            grants = session.exec(select(AccessGrant)).all()
+            assert len(grants) == int(cutover in {"busy", "duplicate"})
+
+
+def _insert_competing_booking(engine: Engine, code: str, kind: str) -> None:
+    """Commit a competing grant after eligibility but before the reservation fence."""
+    now = datetime.now(UTC)
+    grant = AccessGrant(
+        booking_ref=code,
+        device_id="AA:BB:CC:DD:EE:FF",
+        mac="AA:BB:CC:DD:EE:FF",
+        start_utc=now,
+        end_utc=now + timedelta(hours=1),
+        status=GrantStatus.ACTIVE if kind == "duplicate" else GrantStatus.PENDING,
+        reservation_deadline_utc=None if kind == "duplicate" else now + timedelta(seconds=20),
+    )
+    with Session(engine) as session:
+        session.add(grant)
+        session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["GET", "POST"])
+@pytest.mark.parametrize("use_ingress", [False, True])
+@pytest.mark.parametrize("codes", [("RETRY001", "RETRY002"), ("0123", "4567")])
+async def test_unconfirmed_write_does_not_consume_and_same_device_can_retry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    use_ingress: bool,
+    codes: tuple[str, str],
+) -> None:
+    """Reject fabricated success, permit retry, and publish confirmation only from guest."""
+    writes = 0
+
+    async def authorize(_adapter: OmadaLegacyAdapter, **_kwargs: Any) -> dict[str, str]:
+        """Return missing evidence, ambiguity and then confirmed authorization."""
+        nonlocal writes
+        writes += 1
+        if writes == 1:
+            return {"grant_id": "unconfirmed"}
+        if writes == 2:
+            raise OmadaAuthorizationUnconfirmed("private-controller-reply")
+        return {"grant_id": "confirmed", "status": "active"}
+
+    monkeypatch.setattr(module, "build_checked_omada_config", _probe)
+    monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
+    monkeypatch.setattr(OmadaLegacyAdapter, "authorize", authorize)
+    async with listeners(tmp_path / "captive.sqlite") as (ingress, guest):
+        target = ingress if use_ingress else guest
+        engine = ingress.app.state.db_engine
+        with Session(engine) as session:
+            assert save_settings(session, _enable) is not None
+            _seed_codes(session, codes)
+
+        assert await _submit_code(target, method, codes[0]) == 503
+        assert writes == 0
+        await guest.app.state.captive_omada.poll()
+        if use_ingress:
+            await ingress.app.state.captive_omada.poll()
+
+        for expected in (1, 2):
+            assert await _submit_code(target, method, codes[0]) == 502
+            assert writes == expected
+            _assert_unconsumed(engine, codes[0])
+            _, report = read_settings(engine)
+            assert report is not None and report.state == "applied" and not report.access_confirmed
+
+        assert await _submit_code(target, method, codes[0]) == 303
+        assert writes == 3
+        with Session(engine) as session:
+            grants = session.exec(select(AccessGrant)).all()
+            assert sum(grant.status == GrantStatus.ACTIVE for grant in grants) == 1
+            voucher = session.get(Voucher, codes[0])
+            if voucher is not None:
+                assert voucher.redeemed_count == 1 and voucher.status == VoucherStatus.ACTIVE
+        _, report = read_settings(engine)
+        assert report is not None and report.access_confirmed is not use_ingress
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old_succeeds", [True, False])
+async def test_attempt_dispatched_before_save_does_not_change_new_guest_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old_succeeds: bool
+) -> None:
+    """Authorize only the pinned runtime and fence both late success and failure."""
+    started, release = asyncio.Event(), asyncio.Event()
+    writes: list[str] = []
+    original = "https://controller.example.test"
+    latest = "https://updated.example.test"
+
+    async def authorize(adapter: OmadaLegacyAdapter, **_kwargs: Any) -> dict[str, str]:
+        """Return the old reply after cutting over and leave new writes independent."""
+        writes.append(adapter.client.base_url)
+        if adapter.client.base_url == original:
+            started.set()
+            await release.wait()
+            if not old_succeeds:
+                raise OmadaAuthorizationTransportError("private-transport-error")
+        return {"grant_id": "confirmed", "status": "active"}
+
+    def update(config: OmadaConfig) -> bool:
+        """Move the committed revision to a different controller."""
+        config.controller_url = latest
+        return True
+
+    monkeypatch.setattr(module, "build_checked_omada_config", _probe)
+    monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
+    monkeypatch.setattr(OmadaLegacyAdapter, "authorize", authorize)
+    codes = ("CUTOFF01", "CUTOFF02")
+    async with listeners(tmp_path / "captive-cutover.sqlite") as (ingress, guest):
+        engine = ingress.app.state.db_engine
+        with Session(engine) as session:
+            assert save_settings(session, _enable) is not None
+            _seed_codes(session, codes)
+        monitor = guest.app.state.captive_omada
+        await monitor.poll()
+        old = asyncio.create_task(_submit_code(guest, "POST", codes[0]))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            assert await _submit_code(guest, "GET", codes[0]) == 503
+            assert writes == [original]
+            with Session(engine) as session:
+                assert save_settings(session, update) is not None
+            assert await _submit_code(guest, "GET", codes[1]) == 503
+            assert writes == [original]
+            await monitor.poll()
+        finally:
+            release.set()
+            assert await old == (303 if old_succeeds else 502)
+        _, report = read_settings(engine)
+        assert report is not None and report.settings_revision == 2
+        assert report.state == "applied" and not report.access_confirmed
+        assert await _submit_code(guest, "GET", codes[1]) == 303
+        assert writes == [original, latest]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_controller_wait_releases_voucher_for_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancellation during network I/O must release the owned uncommitted attempt."""
+    started = asyncio.Event()
+    writes = 0
+
+    async def authorize(_adapter: OmadaLegacyAdapter, **_kwargs: Any) -> dict[str, str]:
+        """Block the first dispatch until its caller is cancelled."""
+        nonlocal writes
+        writes += 1
+        if writes == 1:
+            started.set()
+            await asyncio.Event().wait()
+        return {"grant_id": "confirmed", "status": "active"}
+
+    monkeypatch.setattr(module, "build_checked_omada_config", _probe)
+    monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
+    monkeypatch.setattr(OmadaLegacyAdapter, "authorize", authorize)
+    codes = ("CANCEL01", "CANCEL02")
+    async with listeners(tmp_path / "captive-cancel.sqlite") as (ingress, guest):
+        engine = ingress.app.state.db_engine
+        with Session(engine) as session:
+            assert save_settings(session, _enable) is not None
+            _seed_codes(session, codes)
+        await guest.app.state.captive_omada.poll()
+        pending = asyncio.create_task(_submit_code(guest, "POST", codes[0]))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+        finally:
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+        _assert_unconsumed(engine, codes[0])
+        assert await _submit_code(guest, "POST", codes[0]) == 303
+        assert writes == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "response_code", "attempts", "report_state", "reason"),
+    [
+        ("reserve", 503, 0, "applied", "captive_reserve_failed"),
+        ("finalize", 502, 1, "applied", "captive_finalize_failed"),
+        ("release", 502, 1, "applied", "omada_refused"),
+        ("systemic", 502, 1, "unavailable", "omada_systemic_failure"),
+        ("refused", 502, 1, "applied", "omada_refused"),
+        ("timeout", 502, 1, "unavailable", "omada_systemic_failure"),
+        ("expired", 503, 0, "applied", "captive_lease_expired"),
+        ("audit", 502, 1, "applied", None),
+    ],
+)
+async def test_captive_failures_keep_accounting_and_audit_truthful(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+    response_code: int,
+    attempts: int,
+    report_state: str,
+    reason: str | None,
+) -> None:
+    """Distinguish reservation, wire and DB failures without recording private diagnostics."""
+    writes = 0
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        """Simulate a database operation failing at the chosen boundary."""
+        raise OperationalError("private-sql", {}, RuntimeError("private-db-error"))
+
+    async def authorize(_adapter: OmadaLegacyAdapter, **_kwargs: object) -> dict[str, str]:
+        """Separate reliably systemic failure from an individual refusal."""
+        nonlocal writes
+        writes += 1
+        if failure == "systemic":
+            raise OmadaAuthorizationTransportError("private-controller-error")
+        if failure in {"refused", "release", "audit"}:
+            raise OmadaClientError("private-controller-error")
+        return {"grant_id": "confirmed", "status": "active"}
+
+    reserve_voucher = CaptiveAttemptService.reserve_voucher
+
+    def expired_reservation(
+        service: CaptiveAttemptService, code: str, mac: str, **kwargs: Any
+    ) -> AccessGrant:
+        """Simulate delay after saving the lease but before dispatch."""
+        grant = reserve_voucher(service, code, mac, **kwargs)
+        grant.reservation_deadline_utc = datetime.now(UTC) - timedelta(seconds=1)
+        return grant
+
+    async def broken_audit(*args: object, **kwargs: object) -> None:
+        """Simulate a DB failure writing the audit entry too."""
+        broken(*args, **kwargs)
+
+    patches = {
+        "reserve": (CaptiveAttemptService, "reserve_voucher", broken),
+        "finalize": (CaptiveAttemptService, "finalize", broken),
+        "release": (CaptiveAttemptService, "release", broken),
+        "expired": (CaptiveAttemptService, "reserve_voucher", expired_reservation),
+        "audit": (AuditService, "log", broken_audit),
+        "timeout": (captive_request, "CONTROLLER_TIMEOUT_SECONDS", 0),
+    }
+    if patch := patches.get(failure):
+        monkeypatch.setattr(*patch)
+    monkeypatch.setattr(module, "build_checked_omada_config", _probe)
+    monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
+    monkeypatch.setattr(OmadaLegacyAdapter, "authorize", authorize)
+    codes = ("ERROR001", "ERROR002")
+    async with listeners(tmp_path / "captive-errors.sqlite") as (ingress, guest):
+        engine = ingress.app.state.db_engine
+        with Session(engine) as session:
+            assert save_settings(session, _enable) is not None
+            _seed_codes(session, codes)
+        await guest.app.state.captive_omada.poll()
+        assert await _submit_code(guest, "POST", codes[0]) == response_code
+        assert writes == attempts
+        _, report = read_settings(engine)
+        assert report is not None and report.state == report_state and not report.access_confirmed
+        if failure == "release":
+            with Session(engine) as session:
+                grants = session.exec(select(AccessGrant)).all()
+                assert len(grants) == 1 and grants[0].status == GrantStatus.PENDING
+                assert grants[0].reservation_deadline_utc is not None
+                voucher = session.get(Voucher, codes[0])
+                assert voucher is not None and voucher.redeemed_count == 0
+        else:
+            _assert_unconsumed(engine, codes[0])
+        _assert_audit(engine, reason)
+
+
+@pytest.mark.asyncio
+async def test_failed_success_audit_does_not_turn_committed_access_into_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the success result after a durable positive acknowledgment and commit."""
+
+    async def authorize(_adapter: OmadaLegacyAdapter, **_kwargs: object) -> dict[str, str]:
+        """A real positive outcome is represented by the adapter's active status."""
+        return {"grant_id": "confirmed", "status": "active"}
+
+    async def unavailable(*_args: object, **_kwargs: object) -> None:
+        """Fail only the audit after the voucher and grant have committed."""
+        raise OperationalError("private-audit-sql", {}, RuntimeError("private-db-error"))
+
+    monkeypatch.setattr(module, "build_checked_omada_config", _probe)
+    monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
+    monkeypatch.setattr(OmadaLegacyAdapter, "authorize", authorize)
+    monkeypatch.setattr(AuditService, "log", unavailable)
+    codes = ("AUDIT001", "AUDIT002")
+    async with listeners(tmp_path / "captive-audit.sqlite") as (ingress, guest):
+        engine = ingress.app.state.db_engine
+        with Session(engine) as session:
+            assert save_settings(session, _enable) is not None
+            _seed_codes(session, codes)
+        await guest.app.state.captive_omada.poll()
+        assert await _submit_code(guest, "POST", codes[0]) == 303
+        with Session(engine) as session:
+            voucher = session.get(Voucher, codes[0])
+            assert voucher is not None and voucher.redeemed_count == 1
+            assert session.exec(select(AccessGrant)).one().status == GrantStatus.ACTIVE
+        _assert_audit(engine, None)

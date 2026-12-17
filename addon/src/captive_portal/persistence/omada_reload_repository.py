@@ -65,7 +65,11 @@ def read_settings_metadata(engine: Engine) -> tuple[OmadaConfig, OmadaGuestStatu
 
 
 def publish_guest_status(
-    engine: Engine, report: OmadaGuestStatus, *, expected_token: str | None
+    engine: Engine,
+    report: OmadaGuestStatus,
+    *,
+    expected_token: str | None,
+    can_publish: Callable[[], bool] | None = None,
 ) -> bool:
     """Replace guest evidence iff the saved revision and observed token still match."""
     with Session(engine) as session:
@@ -79,6 +83,10 @@ def publish_guest_status(
         if not _carry_confirmation(prior, report, datetime.now(UTC)):
             return False
         session.merge(report)
+        if can_publish is not None:
+            session.flush()
+            if not can_publish():
+                return False
         session.commit()
         return True
 

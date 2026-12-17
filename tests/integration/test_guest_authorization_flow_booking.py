@@ -22,7 +22,7 @@ class TestGuestAuthorizationFlowBooking:
     """Test end-to-end guest flow with booking code (direct + redirect)."""
 
     async def test_direct_access_booking_auth(self, db_session: Session) -> None:
-        """Direct access to /guest/authorize with booking code."""
+        """A booking code cannot grant Wi-Fi without checked controller evidence."""
         # Setup integration and event
         config = HAIntegrationConfig(
             integration_id="rental1",
@@ -62,7 +62,7 @@ class TestGuestAuthorizationFlowBooking:
             headers={"X-MAC-Address": "AA:BB:CC:DD:EE:FF"},
         )
 
-        assert response.status_code == 200
+        assert response.status_code == 503
 
     async def test_redirect_access_booking_auth(self, db_session: Session) -> None:
         """Redirect from detection URL with booking code."""

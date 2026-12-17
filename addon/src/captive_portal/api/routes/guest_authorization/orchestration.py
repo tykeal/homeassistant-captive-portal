@@ -5,17 +5,17 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import cast
+from typing import NoReturn, cast
 
 from fastapi import HTTPException, Request, status
 from fastapi.responses import RedirectResponse
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session
 
 from captive_portal.controllers.tp_omada.adapter_protocol import OmadaControllerAdapter
-from captive_portal.controllers.tp_omada.dependencies import build_omada_adapter
-from captive_portal.models.access_grant import AccessGrant, GrantStatus
+from captive_portal.models.access_grant import AccessGrant
 from captive_portal.models.portal_config import PortalConfig
 from captive_portal.security.hmac_csrf import HMACCSRFProtection
 from captive_portal.security.rate_limiter import RateLimiter
@@ -25,6 +25,7 @@ from captive_portal.services.redirect_validator import RedirectValidator
 from captive_portal.services.unified_code_service import CodeType, UnifiedCodeService
 
 from .bookings import authorize_booking
+from .captive_request import CaptiveRequest, CaptiveRequestError
 from .context import (
     AuthorizationDecisionResult,
     GuestAuthorizationContext,
@@ -38,7 +39,6 @@ from .context import (
     resolve_client_ip,
     validate_guest_code,
 )
-from .controller import apply_legacy_site_override, apply_omada_metadata, authorize_with_controller
 from .redirects import build_retry_query, safe_redirect_destination, success_redirect
 from .vouchers import authorize_voucher
 
@@ -51,7 +51,6 @@ class GuestGetSubmissionProviders:
 
     audit_service_factory: Callable[[Session], AuditService]
     portal_config_factory: Callable[[Session], PortalConfig]
-    omada_adapter_factory: Callable[..., OmadaControllerAdapter | None]
     rate_limiter_factory: Callable[[], RateLimiter]
     code_service_factory: Callable[[], UnifiedCodeService]
     redirect_validator_factory: Callable[[], RedirectValidator]
@@ -67,7 +66,6 @@ async def _handle_get_submission(
     providers: GuestGetSubmissionProviders,
 ) -> RedirectResponse:
     """Resolve remaining dependencies and process a GET submission."""
-    omada_adapter = _resolve_omada_adapter(providers.omada_adapter_factory, request)
     return await _process_authorization(
         request=request,
         code=code,
@@ -79,21 +77,9 @@ async def _handle_get_submission(
             session=session,
             audit_service=providers.audit_service_factory(session),
             portal_config=providers.portal_config_factory(session),
-            omada_adapter=omada_adapter,
         ),
         csrf=csrf,
     )
-
-
-def _resolve_omada_adapter(
-    factory: Callable[..., OmadaControllerAdapter | None],
-    request: Request,
-) -> OmadaControllerAdapter | None:
-    """Resolve the optional Omada adapter using current override behavior."""
-    try:
-        return factory(request)
-    except TypeError:
-        return factory()
 
 
 async def _process_authorization(
@@ -112,21 +98,22 @@ async def _process_authorization(
         dependencies=dependencies,
         csrf=csrf,
     )
-    decision = await _dispatch_authorization_decision(
-        request=request,
-        omada_params=omada_params,
-        dependencies=dependencies,
-        flow_context=flow_context,
-    )
-    flow_context.vlan_meta = decision.vlan_meta
-    flow_context.grant = decision.grant
-    grant = await _finalize_controller_authorization(
-        request=request,
-        omada_params=omada_params,
-        dependencies=dependencies,
-        flow_context=flow_context,
-        decision=decision,
-    )
+    monitor: GuestOmadaMonitor | None = getattr(request.app.state, "captive_omada", None)
+    attempt = CaptiveRequest(monitor)
+    try:
+        decision = await _dispatch_authorization_decision(
+            request=request,
+            omada_params=omada_params,
+            dependencies=dependencies,
+            flow_context=flow_context,
+            attempt=attempt,
+        )
+        flow_context.vlan_meta = decision.vlan_meta
+        flow_context.grant = decision.grant
+        dependencies.session.rollback()
+        grant = await _finalize_controller_authorization(attempt, decision, omada_params)
+    except CaptiveRequestError as exc:
+        await _raise_controller_failure(request, dependencies, flow_context, exc)
     return await _complete_success(
         request=request,
         omada_params=omada_params,
@@ -208,19 +195,19 @@ async def _dispatch_authorization_decision(
     omada_params: GuestOmadaParams,
     dependencies: GuestAuthorizationDependencies,
     flow_context: GuestAuthorizationContext,
+    attempt: CaptiveRequest | None = None,
 ) -> AuthorizationDecisionResult:
     """Dispatch to the voucher or booking decision helper."""
     validation_result = flow_context.validation_result
     if validation_result is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid code type")
-    monitor: GuestOmadaMonitor | None = getattr(request.app.state, "captive_omada", None)
     decision_context = GuestDecisionContext(
         request=request,
         audit_service=dependencies.audit_service,
         client_ip=flow_context.client_ip,
         mac_address=cast(str, flow_context.mac_address),
         vid=omada_params.vid,
-        before_write=_admission_check(monitor, dependencies) if monitor is not None else None,
+        captive_attempt=attempt,
     )
     if validation_result.code_type == CodeType.VOUCHER:
         return await authorize_voucher(
@@ -237,58 +224,14 @@ async def _dispatch_authorization_decision(
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid code type")
 
 
-def _admission_check(
-    monitor: GuestOmadaMonitor, dependencies: GuestAuthorizationDependencies
-) -> Callable[[], Awaitable[None]]:
-    """Replace any eagerly resolved adapter with the checked request-local runtime."""
-
-    async def admit() -> None:
-        """Check committed evidence immediately before the decision can write."""
-        snapshot = await monitor.admit()
-        if snapshot is None:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Wi-Fi is not ready. Try again shortly or contact your host.",
-            )
-        dependencies.omada_adapter = build_omada_adapter(snapshot.runtime)
-
-    return admit
-
-
 async def _finalize_controller_authorization(
-    *,
-    request: Request,
-    omada_params: GuestOmadaParams,
-    dependencies: GuestAuthorizationDependencies,
-    flow_context: GuestAuthorizationContext,
+    attempt: CaptiveRequest,
     decision: AuthorizationDecisionResult,
+    omada_params: GuestOmadaParams,
 ) -> AccessGrant:
-    """Apply Omada metadata, call the controller, and persist the result."""
-    grant = apply_omada_metadata(decision.grant, omada_params)
-    apply_legacy_site_override(dependencies.omada_adapter, omada_params.site)
-    _log_controller_start(request, dependencies.omada_adapter)
-    grant, error_detail = await authorize_with_controller(
-        adapter=dependencies.omada_adapter,
-        grant=grant,
-        mac_address=cast(str, flow_context.mac_address),
-        gateway_mac=grant.omada_gateway_mac,
-        ap_mac=grant.omada_ap_mac,
-        ssid_name=grant.omada_ssid_name,
-        radio_id=grant.omada_radio_id,
-        vid=grant.omada_vid,
-    )
-    dependencies.session.add(grant)
-    dependencies.session.commit()
-    dependencies.session.refresh(grant)
+    """Finalize a positively confirmed lease before any success response or audit."""
+    grant = await attempt.complete(decision.grant, omada_params)
     decision.grant = grant
-    if grant.status == GrantStatus.FAILED:
-        await _raise_controller_failure(
-            request=request,
-            dependencies=dependencies,
-            flow_context=flow_context,
-            grant=grant,
-            error_detail=error_detail,
-        )
     return grant
 
 
@@ -306,26 +249,25 @@ def _log_controller_start(
 
 
 async def _raise_controller_failure(
-    *,
     request: Request,
     dependencies: GuestAuthorizationDependencies,
     flow_context: GuestAuthorizationContext,
-    grant: AccessGrant,
-    error_detail: str | None,
-) -> None:
-    """Audit a controller authorization failure and raise the current 502."""
-    await audit_controller_failure(
-        audit_service=dependencies.audit_service,
-        request=request,
-        client_ip=flow_context.client_ip,
-        mac_address=cast(str, flow_context.mac_address),
-        grant=grant,
-        error_detail=error_detail,
-    )
-    raise HTTPException(
-        status_code=status.HTTP_502_BAD_GATEWAY,
-        detail="WiFi authorization could not be completed. Please try again or contact the host.",
-    )
+    failure: CaptiveRequestError,
+) -> NoReturn:
+    """Audit a stable reason and surface a themed controller or reservation error."""
+    try:
+        dependencies.session.rollback()
+        await audit_controller_failure(
+            audit_service=dependencies.audit_service,
+            request=request,
+            client_ip=flow_context.client_ip,
+            mac_address=cast(str, flow_context.mac_address),
+            grant=flow_context.grant,
+            reason=failure.reason,
+        )
+    except SQLAlchemyError:
+        _logger.warning("Could not audit captive failure: %s", failure.reason)
+    raise HTTPException(status_code=failure.status_code, detail=str(failure)) from failure
 
 
 async def _complete_success(
@@ -339,13 +281,16 @@ async def _complete_success(
 ) -> RedirectResponse:
     """Audit successful authorization and build the success redirect."""
     dependencies.rate_limiter.clear(flow_context.client_ip)
-    await audit_success(
-        audit_service=dependencies.audit_service,
-        request=request,
-        client_ip=flow_context.client_ip,
-        mac_address=cast(str, flow_context.mac_address),
-        decision=decision,
-    )
+    try:
+        await audit_success(
+            audit_service=dependencies.audit_service,
+            request=request,
+            client_ip=flow_context.client_ip,
+            mac_address=cast(str, flow_context.mac_address),
+            decision=decision,
+        )
+    except SQLAlchemyError:
+        _logger.warning("Could not audit committed captive authorization")
     redirect_dest = safe_redirect_destination(
         request,
         omada_params.continue_url,

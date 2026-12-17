@@ -155,7 +155,10 @@ async def list_grants(
 
     current_time = datetime.now(UTC)
     for grant in grants:
-        if grant.status not in (GrantStatus.REVOKED, GrantStatus.FAILED):
+        if grant.reservation_deadline_utc is None and grant.status not in (
+            GrantStatus.REVOKED,
+            GrantStatus.FAILED,
+        ):
             # Ensure grant timestamps are timezone-aware for comparison
             start_utc = (
                 grant.start_utc if grant.start_utc.tzinfo else grant.start_utc.replace(tzinfo=UTC)
@@ -212,7 +215,10 @@ async def get_grant(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grant not found")
 
     current_time = datetime.now(UTC)
-    if grant.status not in (GrantStatus.REVOKED, GrantStatus.FAILED):
+    if grant.reservation_deadline_utc is None and grant.status not in (
+        GrantStatus.REVOKED,
+        GrantStatus.FAILED,
+    ):
         # Ensure grant timestamps are timezone-aware for comparison
         start_utc = (
             grant.start_utc if grant.start_utc.tzinfo else grant.start_utc.replace(tzinfo=UTC)

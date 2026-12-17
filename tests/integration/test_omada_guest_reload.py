@@ -5,17 +5,26 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
+from uuid import UUID, uuid4
 
 import pytest
 from sqlmodel import Session
 
+from captive_portal.api.routes.grants import list_grants
+from captive_portal.api.routes.grants_ui import _recompute_status
 from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
+from captive_portal.controllers.tp_omada.authorization_reply import OmadaAuthorizationTransportError
 from captive_portal.controllers.tp_omada.legacy_adapter import OmadaLegacyAdapter
+from captive_portal.controllers.tp_omada.openapi_adapter import OmadaOpenApiAdapter
+from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.models.ha_integration_config import HAIntegrationConfig, IdentifierAttr
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.rental_control_event import RentalControlEvent
 from captive_portal.models.voucher import Voucher
 from captive_portal.persistence.omada_reload_repository import read_settings, save_settings
+from captive_portal.services import guest_omada_monitor as monitor_module
+from captive_portal.services.grant_service import GrantOperationError, GrantService
 
 from .conftest import extract_csrf_token
 from .omada_reload_harness import Listener, listeners
@@ -144,3 +153,126 @@ async def test_ingress_and_guest_recheck_separately_after_save(
         assert report.runtime_generation == private.snapshot.generation
         assert report.runtime_generation != local.snapshot.generation
         assert probes == ["https://a.example.test"] * 2 + ["https://b.example.test"] * 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["GET", "POST"])
+async def test_ingress_dispatch_tracks_same_revision_fallback_and_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """Keep admission and dispatch on ingress independent of private reports and admin state."""
+    backend: Literal["openapi", "legacy"] = "openapi"
+    now = 0.0
+    outage = True
+    dispatches: list[str] = []
+
+    async def probe(config: OmadaConfig) -> OmadaRuntimeConfig:
+        """Return the chosen backend for the unchanged enabled revision."""
+        assert backend in {"openapi", "legacy"}
+        return OmadaRuntimeConfig(
+            selected_backend=backend,
+            selection_reason="fake supported check",
+            base_url=config.controller_url,
+            controller_id="0123456789ab",
+            site_name="Default",
+            verify_ssl=True,
+        )
+
+    async def hold_ticks(_monitor: monitor_module.GuestOmadaMonitor) -> None:
+        """Drive the production poll explicitly with a shared test clock."""
+        await asyncio.Event().wait()
+
+    async def authorize(
+        adapter: OmadaOpenApiAdapter | OmadaLegacyAdapter, **_fields: object
+    ) -> dict[str, str]:
+        """Record the request-local backend that actually receives dispatch."""
+        selected = "openapi" if isinstance(adapter, OmadaOpenApiAdapter) else "legacy"
+        dispatches.append(selected)
+        if outage:
+            raise OmadaAuthorizationTransportError("private diagnostic")
+        return {"status": "active", "grant_id": "confirmed"}
+
+    def enable(config: OmadaConfig) -> bool:
+        """Commit a single enabled revision before all backend transitions."""
+        config.intent = "enabled"
+        config.controller_url = "https://controller.example.test"
+        return True
+
+    monkeypatch.setattr(monitor_module, "build_checked_omada_config", probe)
+    monkeypatch.setattr(monitor_module.GuestOmadaMonitor, "run", hold_ticks)
+    monkeypatch.setattr(OmadaOpenApiAdapter, "authorize", authorize)
+    monkeypatch.setattr(OmadaLegacyAdapter, "authorize", authorize)
+    async with listeners(tmp_path / "ingress-fallback.sqlite") as (ingress, guest):
+        local = ingress.app.state.captive_omada
+        local._monotonic = lambda: now
+        engine = ingress.app.state.db_engine
+        codes = ("BACKEND1", "BACKEND2")
+        with Session(engine) as session:
+            assert save_settings(session, enable) is not None
+            _seed_codes(session, codes)
+        await guest.app.state.captive_omada.poll()
+        await local.poll()
+        ingress.app.state.omada_config = local.snapshot.runtime
+        _, initial_report = read_settings(engine)
+        assert initial_report is not None and not initial_report.access_confirmed
+
+        assert await _submit_code(ingress, method, codes[0]) == 502
+        assert local.snapshot is None
+        backend, outage = "legacy", False
+        assert await _submit_code(ingress, method, codes[0]) == 503
+        assert dispatches == ["openapi"]
+        now = 2.0
+        await local.poll()
+        assert await _submit_code(ingress, method, codes[0]) == 303
+        backend = "openapi"
+        now = 4.0
+        await local.poll()
+        assert await _submit_code(ingress, method, codes[1]) == 303
+        assert dispatches == ["openapi", "legacy", "openapi"]
+        config, report = read_settings(engine)
+        assert config.settings_revision == 1
+        assert report == initial_report
+
+
+@pytest.mark.asyncio
+async def test_programmatic_booking_record_excludes_captive_reservations(tmp_path: Path) -> None:
+    """A captive lease is neither a record-only success nor an active network grant."""
+    codes = ("0123", "4567")
+    now = datetime.now(UTC)
+    lease = AccessGrant(
+        booking_ref=codes[0],
+        device_id="AA:BB:CC:DD:EE:FF",
+        mac="AA:BB:CC:DD:EE:FF",
+        start_utc=now,
+        end_utc=now + timedelta(hours=1),
+        reservation_deadline_utc=now + timedelta(seconds=20),
+    )
+    async with listeners(tmp_path / "record-only.sqlite") as (ingress, guest):
+        engine = ingress.app.state.db_engine
+        with Session(engine) as session:
+            _seed_codes(session, codes)
+            session.add(lease)
+            session.commit()
+            lease_id = lease.id
+        await guest.app.state.captive_omada.poll()
+        await ingress.app.state.captive_omada.poll()
+        assert await _submit_code(guest, "GET", codes[1]) == 503
+        body = {"booking_code": codes[0], "mac_address": "AA:BB:CC:DD:EE:FE"}
+        response = await guest.client.post("/api/guest/authorize", json=body)
+        assert response.status_code == 200 and response.json()["grant_id"] != str(lease_id)
+        repeated = await guest.client.post("/api/guest/authorize", json=body)
+        assert repeated.json()["grant_id"] == response.json()["grant_id"]
+        with Session(engine) as session:
+            saved = session.get(AccessGrant, lease_id)
+            assert saved is not None and saved.status == GrantStatus.PENDING
+            assert saved.reservation_deadline_utc is not None
+            assert _recompute_status(saved, now) == "pending"
+            observed = await list_grants(session=session, admin_id=uuid4())
+            assert (
+                next(item for item in observed if item.id == lease_id).status == GrantStatus.PENDING
+            )
+            with pytest.raises(GrantOperationError, match="unconfirmed captive authorization"):
+                await GrantService(session).extend(lease_id, 5)
+            record = session.get(AccessGrant, UUID(response.json()["grant_id"]))
+            assert record is not None and record.reservation_deadline_utc is None
+            assert _recompute_status(record, now) == "active"

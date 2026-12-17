@@ -8,8 +8,10 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
+from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
 from captive_portal.models.omada_config import OmadaConfig
 
 logger = logging.getLogger("captive_portal.routes.omada_settings")
@@ -66,7 +68,6 @@ async def test_omada_connection(app_state: Any) -> str | None:
     if omada_cfg is None:
         return None
 
-    from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
     from captive_portal.controllers.tp_omada.base_client import OmadaClientError
 
     if isinstance(omada_cfg, OmadaRuntimeConfig):
@@ -84,7 +85,7 @@ async def test_omada_connection(app_state: Any) -> str | None:
                 ).get_access_token()
                 return "connected"
             except OmadaClientError as exc:
-                logger.warning("Omada OpenAPI connection test failed: %s", exc)
+                logger.warning("Omada OpenAPI connection test failed: %s", type(exc).__name__)
                 return "error"
         legacy_cfg: dict[str, Any] = {
             "base_url": omada_cfg.base_url,
@@ -110,10 +111,10 @@ async def test_omada_connection(app_state: Any) -> str | None:
             pass
         return "connected"
     except OmadaClientError as exc:
-        logger.warning("Omada connection test failed: %s", exc)
+        logger.warning("Omada connection test failed: %s", type(exc).__name__)
         return "error"
     except Exception as exc:  # noqa: BLE001 - any failure means "not connected"
-        logger.warning("Omada connection test error: %s", exc)
+        logger.warning("Omada connection test error: %s", type(exc).__name__)
         return "error"
 
 
@@ -283,35 +284,43 @@ def omada_runtime_error_message(runtime_config: Any) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class AdminOmadaProbe:
+    """Unpublished admin runtime and its settings-page test result."""
+
+    runtime: OmadaRuntimeConfig | None
+    status: str
+    error: str | None = None
+
+
 async def rebuild_runtime_after_save(
     config: OmadaConfig,
-    app_state: Any,
     connection_tester: Callable[[Any], Awaitable[str | None]] = test_omada_connection,
-) -> str | None:
-    """Rebuild runtime Omada config and test connectivity after save.
+) -> AdminOmadaProbe:
+    """Build and test the saved settings without mutating any installed runtime.
 
     Args:
         config: Persisted Omada configuration.
-        app_state: FastAPI application state.
         connection_tester: Async callable used to test live connectivity.
 
     Returns:
-        Error message when rebuild or connectivity failed.
+        Candidate runtime and sanitized administrative probe result.
     """
+    if config.intent != "enabled" or not (config.omada_configured or config.openapi_configured):
+        return AdminOmadaProbe(None, "Not run")
     try:
         from captive_portal.config.omada_config import build_omada_config
 
-        new_omada_cfg = await build_omada_config(config, logger)
-        set_runtime_omada_config(app_state, new_omada_cfg)
-        error_msg = omada_runtime_error_message(new_omada_cfg)
-        if error_msg is not None:
-            return error_msg
-        if await connection_tester(app_state) == "error":
-            return OMADA_CONNECTION_ERROR
+        runtime = await build_omada_config(config, logger)
+        if runtime is None:
+            return AdminOmadaProbe(None, "Failed", OMADA_CONFIGURATION_ERROR)
+        result = await connection_tester(SimpleNamespace(omada_config=runtime))
+        if result == "connected":
+            return AdminOmadaProbe(runtime, "Passed")
+        return AdminOmadaProbe(runtime, "Failed", OMADA_CONNECTION_ERROR)
     except Exception as exc:  # noqa: BLE001 - surface as a settings form error
         logger.error(
             "Omada config build error after settings update: %s",
             type(exc).__name__,
         )
-        return OMADA_CONFIGURATION_ERROR
-    return None
+        return AdminOmadaProbe(None, "Failed", OMADA_CONFIGURATION_ERROR)

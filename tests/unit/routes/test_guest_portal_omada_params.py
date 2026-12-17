@@ -69,7 +69,7 @@ class TestSiteIdOverride:
                 "result": {"clientId": "g1", "authorized": True},
             }
 
-        mock_client.post_with_retry = AsyncMock(side_effect=mock_post)
+        mock_client.post_authorization = AsyncMock(side_effect=mock_post)
 
         await adapter.authorize(
             mac="AA:BB:CC:DD:EE:FF",
@@ -100,7 +100,7 @@ class TestAdapterEndpointPaths:
                 "result": {"clientId": "g1", "authorized": True},
             }
 
-        mock_client.post_with_retry = AsyncMock(side_effect=mock_post)
+        mock_client.post_authorization = AsyncMock(side_effect=mock_post)
 
         adapter = OmadaAdapter(client=mock_client, site_id="Default")
         await adapter.authorize(

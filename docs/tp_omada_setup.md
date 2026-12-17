@@ -197,9 +197,11 @@ environment variables are `CP_OMADA_CLIENT_ID`, `CP_OMADA_CLIENT_SECRET`, and
 `CP_OMADA_OPENAPI_MODE`. These values seed the database and UI settings during
 migration; they can also be managed in the admin UI on the **Omada** settings
 page. Legacy `omada_username` and `omada_password` credentials are not required
-when `omada_openapi_mode` is `openapi`. Changes made on that page apply
-immediately in the admin UI process; restart the add-on for the separate guest
-listener to adopt a new selected backend.
+when `omada_openapi_mode` is `openapi`. You do not need to restart after saving
+this page. Give the guest listener up to 25 seconds to adopt and check a stable,
+working configuration. The **Admin connection test** is separate from **Guest
+status**: supported checks can pass before any guest has successfully connected.
+An authorized guest attempt, not a connection test, is what verifies access.
 
 ### Standalone Container Configuration
 

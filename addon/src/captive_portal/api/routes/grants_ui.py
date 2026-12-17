@@ -56,6 +56,8 @@ def _recompute_status(grant: AccessGrant, now: datetime) -> str:
         return "revoked"
     if grant.status == GrantStatus.FAILED:
         return "failed"
+    if grant.reservation_deadline_utc is not None:
+        return "pending"
     # Ensure timezone-aware comparison (SQLite may deserialize as naive)
     start = grant.start_utc
     end = grant.end_utc

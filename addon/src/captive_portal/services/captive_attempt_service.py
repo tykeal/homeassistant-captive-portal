@@ -1,0 +1,240 @@
+# SPDX-FileCopyrightText: 2026 Andrew Grimberg <tykeal@bardicgrove.org>
+# SPDX-License-Identifier: Apache-2.0
+"""Short file-backed transactions for captive reservation and activation."""
+
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from sqlalchemy.engine import Engine
+from sqlmodel import Session, col, select
+
+from captive_portal.models.access_grant import AccessGrant, GrantStatus
+from captive_portal.models.omada_config import OmadaConfig
+from captive_portal.models.omada_guest_status import OmadaGuestStatus
+from captive_portal.models.voucher import Voucher, VoucherStatus
+from captive_portal.persistence.access_grant_repository import AccessGrantRepository
+from captive_portal.persistence.omada_reload_repository import (
+    confirm_guest_access,
+    guest_display_state,
+)
+from captive_portal.services.voucher_service import (
+    VoucherDeviceLimitError,
+    VoucherRedemptionError,
+    account_voucher_use,
+    make_voucher_grant,
+)
+
+RESERVATION_LIFETIME = timedelta(seconds=20)
+CONTROLLER_TIMEOUT_SECONDS = 12
+
+
+class LeaseBusy(Exception):
+    """A competing reservation is still pending and the guest can retry."""
+
+
+class LeaseLost(Exception):
+    """The expected reservation no longer owns the authorization slot."""
+
+
+class StaleAdmission(Exception):
+    """The saved settings were superseded before a request could reserve."""
+
+
+class ActiveBooking(Exception):
+    """A matching active grant is a genuine duplicate."""
+
+
+def _utc(value: datetime) -> datetime:
+    """Interpret SQLite's naive datetime values as UTC."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+def _check_revision(session: Session, revision: int, generation: str | None, now: datetime) -> None:
+    """Verify admission against the committed settings under the writer lock."""
+    config = session.exec(
+        select(OmadaConfig.settings_revision, OmadaConfig.intent).where(OmadaConfig.id == 1)
+    ).first()
+    if config != (revision, "enabled"):
+        raise StaleAdmission
+    if generation is not None:
+        report = session.get(OmadaGuestStatus, 1)
+        if (
+            report is None
+            or report.runtime_generation != generation
+            or guest_display_state(OmadaConfig(settings_revision=revision), report, now)
+            not in {"applied", "confirmed"}
+        ):
+            raise StaleAdmission
+
+
+def _eligible_voucher(session: Session, code: str, now: datetime) -> Voucher:
+    """Recheck eligibility without updating activation, counts or lifecycle."""
+    voucher = session.get(Voucher, code)
+    if voucher is None or voucher.status in {VoucherStatus.REVOKED, VoucherStatus.EXPIRED}:
+        raise VoucherRedemptionError("This code is no longer valid.")
+    if voucher.is_activated_for_expiry and voucher.expires_utc < now:
+        raise VoucherRedemptionError("This code has expired.")
+    return voucher
+
+
+def _available_slot(
+    repository: AccessGrantRepository, voucher: Voucher, mac: str, now: datetime
+) -> None:
+    """Distinguish a real duplicate or device limit from a temporary lease."""
+    grants = repository.find_pending_or_active_by_mac(mac, now=now)
+    for grant in grants:
+        if grant.voucher_code == voucher.code:
+            if grant.reservation_deadline_utc is not None:
+                raise LeaseBusy
+            raise VoucherRedemptionError("Your device is already authorized with this code.")
+    if repository.count_active_by_voucher_code(voucher.code, now=now) >= voucher.max_devices:
+        if (
+            repository.count_active_by_voucher_code(voucher.code, now=now, include_leases=False)
+            >= voucher.max_devices
+        ):
+            raise VoucherDeviceLimitError("This code has reached its maximum number of devices.")
+        raise LeaseBusy
+
+
+def _live_reservation(session: Session, grant_id: UUID, now: datetime) -> AccessGrant:
+    """Return only the caller's unexpired, unfinalized captive reservation."""
+    grant = session.get(AccessGrant, grant_id)
+    if (
+        grant is None
+        or grant.status != GrantStatus.PENDING
+        or grant.reservation_deadline_utc is None
+        or _utc(grant.reservation_deadline_utc) <= now
+    ):
+        raise LeaseLost
+    return grant
+
+
+def _finalize_voucher(session: Session, grant: AccessGrant, code: str, now: datetime) -> None:
+    """Verify the original voucher still owns the lease and has capacity."""
+    if grant.voucher_code != code:
+        raise LeaseLost
+    voucher = _eligible_voucher(session, code, now)
+    grants = AccessGrantRepository(session)
+    if (
+        grants.count_active_by_voucher_code(code, now=now, include_leases=False, exclude=grant.id)
+        >= voucher.max_devices
+    ):
+        raise VoucherDeviceLimitError("This code has reached its maximum number of devices.")
+    account_voucher_use(voucher, now)
+
+
+class CaptiveAttemptService:
+    """Coordinate attempts shared by both listeners without holding locks during I/O."""
+
+    def __init__(
+        self, engine: Engine, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    ) -> None:
+        """Bind an independent database engine and optional controlled UTC clock."""
+        self.engine = engine
+        self.clock = clock
+
+    @contextmanager
+    def _writer(self, cancelled: Callable[[], bool] | None = None) -> Iterator[Session]:
+        """Open a fresh SQLite write transaction and roll back failed operations."""
+        with Session(self.engine, expire_on_commit=False) as session:
+            connection = session.connection()
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            yield session
+            if cancelled is not None:
+                session.flush()
+                if cancelled():
+                    raise LeaseLost
+            try:
+                session.commit()
+            except Exception:
+                # A commit failure can deactivate SQLAlchemy's transaction before the
+                # driver's transaction ends. Never return that connection to the pool.
+                connection.invalidate()
+                raise
+
+    def reserve_booking(
+        self, grant: AccessGrant, *, revision: int, generation: str | None = None
+    ) -> AccessGrant:
+        """Reserve an eligible booking or reject its duplicate under the writer lock."""
+        with self._writer() as session:
+            now = self.clock()
+            _check_revision(session, revision, generation, now)
+            existing = AccessGrantRepository(session).find_pending_or_active_by_mac(
+                grant.mac, now=now
+            )
+            for entry in existing:
+                if entry.voucher_code is not None or not _same_booking(entry, grant):
+                    continue
+                if entry.status == GrantStatus.ACTIVE:
+                    raise ActiveBooking
+                if entry.reservation_deadline_utc is not None:
+                    raise LeaseBusy
+            grant.reservation_deadline_utc = now + RESERVATION_LIFETIME
+            session.add(grant)
+        return grant
+
+    def reserve_voucher(
+        self, code: str, mac: str, *, revision: int, generation: str | None = None
+    ) -> AccessGrant:
+        """Reserve a voucher slot without consuming it."""
+        with self._writer() as session:
+            now = self.clock()
+            voucher = _eligible_voucher(session, code, now)
+            _available_slot(AccessGrantRepository(session), voucher, mac, now)
+            _check_revision(session, revision, generation, now)
+            grant = make_voucher_grant(voucher, mac, now)
+            grant.reservation_deadline_utc = now + RESERVATION_LIFETIME
+            session.add(grant)
+        return grant
+
+    def finalize(
+        self,
+        attempt: AccessGrant,
+        *,
+        controller_grant_id: str | None,
+        guest_evidence: tuple[int, str] | None = None,
+        can_confirm: Callable[[], bool] | None = None,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> AccessGrant:
+        """Commit activation and voucher use together after confirmed controller I/O."""
+        with self._writer(cancelled) as session:
+            now = self.clock()
+            grant = _live_reservation(session, attempt.id, now)
+            if attempt.voucher_code is not None:
+                _finalize_voucher(session, grant, attempt.voucher_code, now)
+            grant.status = GrantStatus.ACTIVE
+            grant.reservation_deadline_utc = None
+            grant.controller_grant_id = controller_grant_id
+            grant.omada_gateway_mac = attempt.omada_gateway_mac
+            grant.omada_ap_mac = attempt.omada_ap_mac
+            grant.omada_vid = attempt.omada_vid
+            grant.omada_ssid_name = attempt.omada_ssid_name
+            grant.omada_radio_id = attempt.omada_radio_id
+            grant.updated_utc = now
+            if guest_evidence is not None and can_confirm is not None and can_confirm():
+                revision, generation = guest_evidence
+                confirm_guest_access(session, revision=revision, generation=generation, now=now)
+        return grant
+
+    def release(self, grant_id: UUID) -> None:
+        """Remove only the unfinalized reservation owned by this attempt."""
+        with self._writer() as session:
+            statement = select(AccessGrant).where(
+                AccessGrant.id == grant_id,
+                AccessGrant.status == GrantStatus.PENDING,
+                col(AccessGrant.reservation_deadline_utc).is_not(None),
+            )
+            grant = session.exec(statement).first()
+            if grant is not None:
+                session.delete(grant)
+
+
+def _same_booking(first: AccessGrant, second: AccessGrant) -> bool:
+    """Compare the normalized booking identity without using raw submitted codes."""
+    return bool(
+        first.booking_ref
+        and second.booking_ref
+        and first.booking_ref.casefold() == second.booking_ref.casefold()
+    )

@@ -49,6 +49,12 @@ class ClosingClientDouble(OmadaLegacyClient):
             raise RuntimeError("closed client reused")
         return {"errorCode": 0, "result": {"authorized": True}}
 
+    async def post_authorization(
+        self, endpoint: str, payload: dict[str, object]
+    ) -> dict[str, object]:
+        """Return the same fixture response for the one-shot transport."""
+        return await self.post_with_retry(endpoint, payload)
+
 
 @pytest.mark.asyncio
 async def test_managed_legacy_adapter_reopens_between_calls() -> None:

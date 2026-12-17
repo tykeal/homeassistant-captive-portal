@@ -4,9 +4,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, Request, status
 from sqlmodel import Session
@@ -25,6 +24,9 @@ from captive_portal.services.unified_code_service import (
 from captive_portal.utils.network_utils import get_client_ip
 
 from .mac_address import extract_mac_address
+
+if TYPE_CHECKING:
+    from .captive_request import CaptiveRequest
 
 
 @dataclass(slots=True)
@@ -118,7 +120,7 @@ class GuestAuthorizationDependencies:
     session: Session
     audit_service: AuditService
     portal_config: PortalConfig
-    omada_adapter: OmadaControllerAdapter | None
+    omada_adapter: OmadaControllerAdapter | None = None
 
 
 @dataclass(slots=True)
@@ -152,7 +154,7 @@ class GuestDecisionContext:
         client_ip: Resolved trusted-proxy-aware client IP address.
         mac_address: Validated and normalized MAC address.
         vid: Submitted VLAN identifier, if any.
-        before_write: Captive admission check for an otherwise eligible submission.
+        captive_attempt: Captive admission and reservation for an eligible submission.
     """
 
     request: Request
@@ -160,7 +162,7 @@ class GuestDecisionContext:
     client_ip: str
     mac_address: str
     vid: str | None
-    before_write: Callable[[], Awaitable[None]] | None = None
+    captive_attempt: CaptiveRequest | None = None
 
 
 @dataclass(slots=True)
@@ -346,8 +348,8 @@ async def audit_controller_failure(
     request: Request,
     client_ip: str,
     mac_address: str,
-    grant: AccessGrant,
-    error_detail: str | None,
+    grant: AccessGrant | None,
+    reason: str,
 ) -> None:
     """Write the current audit entry for failed controller authorization.
 
@@ -357,20 +359,19 @@ async def audit_controller_failure(
         client_ip: Resolved client IP address.
         mac_address: Validated MAC address.
         grant: Grant that failed controller authorization.
-        error_detail: Diagnostic-only controller error text.
+        reason: Fixed reason code, never raw controller or database details.
     """
     await audit_service.log(
         actor=f"guest@{client_ip}",
         action="guest.authorize",
-        outcome="error",
+        outcome="denied" if reason == "duplicate_grant" else "error",
         target_type="access_grant",
-        target_id=str(grant.id),
+        target_id=str(grant.id) if grant is not None else None,
         meta={
             "client_ip": client_ip,
             "mac": mac_address,
             "user_agent": request.headers.get("User-Agent", "unknown"),
-            "error": "controller_authorization_failed",
-            "detail": error_detail,
+            "error": reason,
         },
     )
 

@@ -30,6 +30,7 @@ from captive_portal.persistence.omada_reload_repository import (
 )
 
 logger = logging.getLogger("captive_portal.omada.checked")
+DB_BUDGET_SECONDS = 2
 
 
 @dataclass(frozen=True)
@@ -59,21 +60,49 @@ class GuestOmadaMonitor:
         self._check = check or build_checked_omada_config
         self._monotonic = monotonic
         self._next_check = 0.0
+        self._invalidation = 0
         self._stopping = False
         self._pending_db: set[asyncio.Future[Any]] = set()
+        self.captive_writer = asyncio.Lock()
         self.snapshot: CheckedRuntime | None = None
 
     async def _db[**P, T](self, call: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
         """Bound the caller's wait without cancelling or losing the SQLite operation."""
+        future = self._submit_db(call, *args, **kwargs)
+        done, _ = await asyncio.wait((future,), timeout=DB_BUDGET_SECONDS)
+        if not done:
+            raise TimeoutError("Omada settings operation timed out")
+        return future.result()
+
+    def _submit_db[**P, T](
+        self, call: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+    ) -> asyncio.Future[T]:
+        """Track the worker even if its async caller is timed out or cancelled."""
         if self._stopping:
             raise TimeoutError("Omada monitor is stopping")
         future = asyncio.get_running_loop().run_in_executor(None, partial(call, *args, **kwargs))
         self._pending_db.add(future)
         future.add_done_callback(self._db_finished)
-        done, _ = await asyncio.wait((future,), timeout=2)
-        if not done:
-            raise TimeoutError("Omada settings operation timed out")
-        return future.result()
+        return future
+
+    async def write_attempt[**P, T](
+        self,
+        on_cancel: Callable[[], None] | None,
+        call: Callable[P, T],
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> T:
+        """Queue local writers and drain an owned transaction before releasing its slot."""
+        async with self.captive_writer:
+            future = self._submit_db(call, *args, **kwargs)
+            try:
+                return await asyncio.shield(future)
+            except asyncio.CancelledError:
+                if on_cancel is not None:
+                    on_cancel()
+                await asyncio.wait((future,))
+                raise
 
     def _db_finished(self, future: asyncio.Future[Any]) -> None:
         """Retire completed operations and retrieve errors from abandoned waits."""
@@ -99,8 +128,11 @@ class GuestOmadaMonitor:
 
     async def poll(self) -> None:
         """Check the latest revision and install only a report that survives cutover."""
+        epoch = self._invalidation
         try:
             config, prior = await self._db(read_settings, self.engine)
+            if epoch != self._invalidation:
+                return
             current = self.snapshot
             start = self._monotonic()
             if self._same_revision(current, config.settings_revision, start):
@@ -110,13 +142,16 @@ class GuestOmadaMonitor:
                 self.snapshot = None
             await self._refresh(config, prior)
         except (SQLAlchemyError, TimeoutError, ValueError):
-            self.snapshot = None
-            self._next_check = self._monotonic() + 2
+            if epoch == self._invalidation:
+                self._forget_snapshot()
             logger.warning("Could not refresh checked Omada settings")
 
     async def _refresh(self, config: OmadaConfig, prior: OmadaGuestStatus | None) -> None:
         """Publish matching guest evidence or check the local ingress revision."""
+        epoch = self._invalidation
         runtime = await self._check(config) if config.intent == "enabled" else None
+        if self._stopping or epoch != self._invalidation:
+            return
         checked = self._monotonic()
         self._next_check = checked + 2
         observed_utc = datetime.now(UTC)
@@ -132,7 +167,11 @@ class GuestOmadaMonitor:
             state=state,
             last_checked_utc=observed_utc if runtime is not None else None,
         )
-        if not await self._still_current(report, prior):
+        accepted = await self._still_current(report, prior)
+        if self._stopping or epoch != self._invalidation:
+            return
+        if not accepted:
+            self._forget_snapshot()
             return
         if runtime is not None:
             pinned = (
@@ -149,35 +188,90 @@ class GuestOmadaMonitor:
     ) -> bool:
         """Fence publication or local installation against the committed settings."""
         if self.publish:
+            epoch = self._invalidation
+            deadline = self._monotonic() + DB_BUDGET_SECONDS
             return await self._db(
                 publish_guest_status,
                 self.engine,
                 report,
                 expected_token=prior.runtime_generation if prior is not None else None,
+                can_publish=lambda: (
+                    not self._stopping
+                    and epoch == self._invalidation
+                    and self._monotonic() <= deadline
+                ),
             )
         config, _ = await self._db(read_settings, self.engine)
         return config.settings_revision == report.settings_revision
 
     async def admit(self) -> CheckedRuntime | None:
         """Pin a fresh checked runtime matching independent committed evidence."""
+        runtime, _ = await self.admission()
+        return runtime
+
+    async def admission(self) -> tuple[CheckedRuntime | None, str]:
+        """Return local evidence and a truthful retry state for the captive form."""
         try:
             config, report = await self._db(read_settings_metadata, self.engine)
         except (SQLAlchemyError, TimeoutError, ValueError):
-            self.snapshot = None
-            return None
+            self._forget_snapshot()
+            return None, "unavailable"
+        state = guest_display_state(config, report, datetime.now(UTC))
         current = self.snapshot
         if current is None or not self._same_revision(
             current, config.settings_revision, self._monotonic()
         ):
-            return None
+            return None, state
         if self.publish and (
             report is None
             or report.runtime_generation != current.generation
-            or guest_display_state(config, report, datetime.now(UTC))
-            not in {"applied", "confirmed"}
+            or state not in {"applied", "confirmed"}
         ):
-            return None
-        return current
+            return None, state
+        return current, state
+
+    def is_current(self, runtime: CheckedRuntime) -> bool:
+        """Check the local generation without consulting stale administrative state."""
+        current = self.snapshot
+        return (
+            current is not None
+            and current.generation == runtime.generation
+            and self._same_revision(current, runtime.revision, self._monotonic())
+        )
+
+    def local_runtime(self) -> CheckedRuntime | None:
+        """Return a locally fresh candidate; reservation must still read committed evidence."""
+        snapshot = self.snapshot
+        return snapshot if snapshot is not None and self.is_current(snapshot) else None
+
+    def _forget_snapshot(self) -> None:
+        """Invalidate local evidence and fence any outstanding probe result."""
+        self.snapshot = None
+        self._invalidation += 1
+        self._next_check = self._monotonic() + 2
+
+    async def invalidate(self, runtime: CheckedRuntime) -> None:
+        """Invalidate only the generation that observed a reliably systemic failure."""
+        current = self.snapshot
+        if current is None or current.generation != runtime.generation:
+            return
+        self._forget_snapshot()
+        if not self.publish:
+            return
+        report = OmadaGuestStatus(
+            settings_revision=runtime.revision,
+            runtime_generation=uuid4().hex,
+            state="unavailable",
+        )
+        try:
+            await self._db(
+                publish_guest_status, self.engine, report, expected_token=runtime.generation
+            )
+        except (SQLAlchemyError, TimeoutError, ValueError) as exc:
+            logger.warning(
+                "Could not publish invalidation of the checked Omada runtime (%s)",
+                type(exc).__name__,
+            )
 
     @staticmethod
     def _same_revision(snapshot: CheckedRuntime | None, revision: int, now: float) -> bool:
@@ -211,12 +305,15 @@ class GuestOmadaMonitor:
             and self._same_revision(previous, revision, now)
         ):
             old = previous.runtime
-            if (
-                old.selected_backend == runtime.selected_backend
-                and old.controller_id == runtime.controller_id
-            ):
+            if self._effective_backend(old) == self._effective_backend(runtime):
                 return previous.generation
         return uuid4().hex
+
+    @staticmethod
+    def _effective_backend(runtime: OmadaRuntimeConfig) -> tuple[str, str, str | None]:
+        """Treat changed site resolution as a replacement even for the same backend."""
+        site = runtime.site_cache.site_id if runtime.site_cache is not None else None
+        return runtime.selected_backend, runtime.controller_id, site
 
 
 @asynccontextmanager

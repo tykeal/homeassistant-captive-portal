@@ -39,6 +39,7 @@ class AccessGrant(SQLModel, table=True):
         end_utc: Grant expiration timestamp (UTC, minute precision)
         controller_grant_id: External controller grant ID (nullable)
         status: Current grant status
+        reservation_deadline_utc: Exclusive deadline for a new captive attempt, if leased
         created_utc: Creation timestamp (UTC)
         updated_utc: Last update timestamp (UTC)
         omada_gateway_mac: Omada gateway MAC for revocation (nullable)
@@ -66,6 +67,7 @@ class AccessGrant(SQLModel, table=True):
     omada_ssid_name: str | None = Field(default=None, max_length=64)
     omada_radio_id: str | None = Field(default=None, max_length=2)
     status: GrantStatus = Field(default=GrantStatus.PENDING)
+    reservation_deadline_utc: datetime | None = Field(default=None)
     created_utc: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_utc: datetime = Field(default_factory=lambda: datetime.now(UTC))
 

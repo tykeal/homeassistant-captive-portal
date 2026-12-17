@@ -1,0 +1,247 @@
+# SPDX-FileCopyrightText: 2026 Andrew Grimberg <tykeal@bardicgrove.org>
+# SPDX-License-Identifier: Apache-2.0
+"""Exercise separate admin and guest status on the actual settings routes."""
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
+from sqlmodel import Session
+
+from captive_portal.api.routes import omada_settings_ui
+from captive_portal.api.routes.omada_settings_helpers import (
+    AdminOmadaProbe,
+    rebuild_runtime_after_save,
+)
+from captive_portal.config import omada_config
+from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
+from captive_portal.models.admin_user import AdminRole, AdminUser
+from captive_portal.models.omada_config import OmadaConfig
+from captive_portal.models.omada_guest_status import OmadaGuestStatus
+from captive_portal.security.password_hashing import hash_password
+from captive_portal.services.guest_omada_monitor import GuestOmadaMonitor
+
+from .omada_reload_harness import Listener, listeners
+
+_SETTINGS = "/admin/omada-settings/"
+_PASSWORD = "Test-password123"
+
+
+async def _login(listener: Listener) -> str:
+    """Create and sign in an administrator through the ingress app."""
+    with Session(listener.app.state.db_engine) as session:
+        session.add(
+            AdminUser(
+                username="statusadmin",
+                password_hash=hash_password(_PASSWORD),
+                email="status@example.test",
+                role=AdminRole.ADMIN,
+            )
+        )
+        session.commit()
+    result = await listener.client.post(
+        "/api/admin/auth/login", json={"username": "statusadmin", "password": _PASSWORD}
+    )
+    assert result.status_code == 200
+    token = result.json()["csrf_token"]
+    assert isinstance(token, str)
+    return token
+
+
+@pytest.fixture(autouse=True)
+def stop_background_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hold both listeners at the handoff so the test controls evidence timing."""
+
+    async def hold(_monitor: GuestOmadaMonitor) -> None:
+        """Do not publish while the test sets up each state."""
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(GuestOmadaMonitor, "run", hold)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("intent", "age", "state", "checked_age", "confirmed", "label"),
+    [
+        ("enabled", 2, None, 0, False, "Pending"),
+        ("enabled", 25, None, 0, False, "Unavailable"),
+        ("unset", 0, "not_configured", 0, False, "Not Configured"),
+        ("disabled", 0, "disabled", 0, False, "Disabled"),
+        ("enabled", 0, "unavailable", 0, False, "Unavailable"),
+        ("enabled", 0, "applied", 0, False, "Settings applied; guest access not yet verified"),
+        ("enabled", 0, "applied", 0, True, "Guest access confirmed"),
+        ("enabled", 0, "applied", 15, True, "Unavailable"),
+    ],
+)
+async def test_guest_status_is_independent_of_admin_test(
+    tmp_path: Path,
+    intent: str,
+    age: int,
+    state: str | None,
+    checked_age: int,
+    confirmed: bool,
+    label: str,
+) -> None:
+    """Render only coherent fresh evidence, with the cap independent of the worker."""
+    async with listeners(tmp_path / "status.sqlite") as (ingress, guest):
+        await _login(ingress)
+        now = datetime.now(UTC)
+        with Session(guest.app.state.db_engine) as session:
+            session.add(
+                OmadaConfig(
+                    intent=intent, settings_revision=1, accepted_utc=now - timedelta(seconds=age)
+                )
+            )
+            if state is not None:
+                session.add(
+                    OmadaGuestStatus(
+                        settings_revision=1,
+                        runtime_generation="private-generation",
+                        state=state,
+                        last_checked_utc=now - timedelta(seconds=checked_age),
+                        access_confirmed=confirmed,
+                    )
+                )
+            session.commit()
+        response = await ingress.client.get(_SETTINGS)
+        assert response.status_code == 200
+        assert "Admin connection test:</strong> Not run" in response.text
+        assert f"Guest status:</strong> {label}" in response.text
+        assert "private-generation" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_slow_admin_probe_cannot_publish_after_newer_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hold a failed probe while a second save passes and publishes independently."""
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def build(config: OmadaConfig, _logger: Any) -> OmadaRuntimeConfig:
+        """Construct independent test runtimes from the persisted input."""
+        return OmadaRuntimeConfig(
+            selected_backend="legacy",
+            selection_reason="fake",
+            base_url=config.controller_url,
+            controller_id="0123456789ab",
+            site_name="Default",
+            verify_ssl=True,
+        )
+
+    async def probe(state: Any) -> str:
+        """Return the obsolete result only after the current probe has passed."""
+        if state.omada_config.base_url == "https://old.example.test":
+            started.set()
+            await release.wait()
+            raise RuntimeError("private-probe-error")
+        return "connected"
+
+    monkeypatch.setattr(omada_config, "build_omada_config", build)
+    monkeypatch.setattr(omada_settings_ui, "_test_omada_connection", probe)
+    monkeypatch.setattr(omada_settings_ui, "encrypt_credential", lambda _value: "ciphertext")
+    async with listeners(tmp_path / "admin-race.sqlite") as (ingress, _guest):
+        csrf = await _login(ingress)
+
+        async def submit(url: str) -> str:
+            """Submit the complete enabled form on the real ingress listener."""
+            result = await ingress.client.post(
+                _SETTINGS,
+                data={
+                    "csrf_token": csrf,
+                    "intent": "enabled",
+                    "controller_url": url,
+                    "username": "operator",
+                    "password": _PASSWORD,
+                    "password_changed": "true",
+                },
+            )
+            assert result.status_code == 303
+            return result.headers["location"]
+
+        old = asyncio.create_task(submit("https://old.example.test"))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            assert ingress.app.state.omada_config is None
+            assert "success=" in await submit("https://current.example.test")
+            page = await ingress.client.get(_SETTINGS)
+            assert "Admin connection test:</strong> Passed" in page.text
+            assert "Guest status:</strong> Pending" in page.text
+        finally:
+            release.set()
+            old_location = await old
+        assert "error=" not in old_location
+        current = getattr(ingress.app.state, "omada_config", None)
+        assert isinstance(current, OmadaRuntimeConfig)
+        assert current.base_url == "https://current.example.test"
+        assert ingress.app.state.grant_expiry_service.omada_config is current
+        page = await ingress.client.get(_SETTINGS)
+        assert "Admin connection test:</strong> Passed" in page.text
+        assert "private-probe-error" not in page.text
+
+
+@pytest.mark.asyncio
+async def test_admin_settings_read_failure_never_renders_applied_or_defaults_form(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fail closed without exposing driver information or replacing unknown settings."""
+
+    def broken(_engine: Any) -> None:
+        """Fail the coherent configuration and report read."""
+        raise OperationalError("SELECT secret", {}, RuntimeError("private-database-message"))
+
+    monkeypatch.setattr(omada_settings_ui, "read_settings", broken)
+    async with listeners(tmp_path / "unavailable.sqlite") as (ingress, _guest):
+        await _login(ingress)
+        response = await ingress.client.get(_SETTINGS)
+        assert response.status_code == 200
+        assert "Guest status:</strong> Unavailable" in response.text
+        assert "Admin connection test:</strong> Not run" in response.text
+        assert "Save Settings" not in response.text
+        assert "private-database-message" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_admin_probe_publication_failure_keeps_save_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the separate admin fence is blocked, do not report a tested admin runtime."""
+    prohibit_publication = False
+
+    def reject_lock(_conn: Any, _cursor: Any, sql: str, *_args: Any) -> None:
+        """Break only SQLite's post-save admin publication lock."""
+        if prohibit_publication and sql == "BEGIN IMMEDIATE":
+            raise OperationalError(sql, {}, RuntimeError("private-database-message"))
+
+    async def probe(
+        config: OmadaConfig, test_connection: Callable[[Any], Awaitable[str | None]]
+    ) -> AdminOmadaProbe:
+        """A not-configured result must still win the publication fence."""
+        nonlocal prohibit_publication
+        result = await rebuild_runtime_after_save(config, test_connection)
+        prohibit_publication = True
+        return result
+
+    monkeypatch.setattr(omada_settings_ui, "rebuild_runtime_after_save", probe)
+    async with listeners(tmp_path / "admin-publish-error.sqlite") as (ingress, _guest):
+        csrf = await _login(ingress)
+        engine = ingress.app.state.db_engine
+        event.listen(engine, "before_cursor_execute", reject_lock)
+        try:
+            response = await ingress.client.post(
+                _SETTINGS, data={"csrf_token": csrf, "intent": "disabled"}
+            )
+        finally:
+            event.remove(engine, "before_cursor_execute", reject_lock)
+        assert prohibit_publication
+        assert response.status_code == 303 and "success=" in response.headers["location"]
+        with Session(engine) as session:
+            config = session.get(OmadaConfig, 1)
+            assert config is not None and config.intent == "disabled"
+        page = await ingress.client.get(_SETTINGS)
+        assert "Admin connection test:</strong> Not run" in page.text
+        assert "private-database-message" not in page.text

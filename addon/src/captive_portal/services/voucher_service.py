@@ -5,7 +5,6 @@
 import asyncio
 import secrets
 import string
-from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
@@ -57,6 +56,30 @@ class VoucherRedeemedError(Exception):
         """Initialize with the redeemed voucher code."""
         self.code = code
         super().__init__(code)
+
+
+def make_voucher_grant(voucher: Voucher, mac: str, now: datetime) -> AccessGrant:
+    """Build a voucher grant without consuming a use or starting the expiry clock."""
+    start = floor_to_minute(now)
+    return AccessGrant(
+        voucher_code=voucher.code,
+        booking_ref=voucher.booking_ref,
+        mac=mac,
+        device_id=mac,
+        start_utc=start,
+        end_utc=ceil_to_minute(start + timedelta(minutes=voucher.duration_minutes)),
+        status=GrantStatus.PENDING,
+    )
+
+
+def account_voucher_use(voucher: Voucher, now: datetime) -> None:
+    """Apply first-use and redemption accounting without committing."""
+    if voucher.status == VoucherStatus.UNUSED:
+        if voucher.activated_utc is None:
+            voucher.activated_utc = now
+        voucher.status = VoucherStatus.ACTIVE
+    voucher.redeemed_count += 1
+    voucher.last_redeemed_utc = now
 
 
 class VoucherService:
@@ -210,8 +233,6 @@ class VoucherService:
         code: str,
         mac: str,
         current_time: datetime | None = None,
-        *,
-        before_write: Callable[[], Awaitable[None]] | None = None,
     ) -> AccessGrant:
         """Redeem voucher for network access grant.
 
@@ -219,7 +240,6 @@ class VoucherService:
             code: Voucher code (A-Z0-9)
             mac: Device MAC address
             current_time: Optional current time (defaults to now UTC)
-            before_write: Optional captive admission check before redemption.
 
         Returns:
             Created access grant
@@ -245,38 +265,34 @@ class VoucherService:
             raise VoucherRedemptionError(f"Voucher '{code}' expired at {voucher.expires_utc}")
 
         self._check_voucher_capacity(voucher, mac)
-        if before_write is not None:
-            await before_write()
-        # Set activation time on first use (starts the expiry timer).
-        # Guard with status check so legacy rows (redeemed_count > 0
-        # but activated_utc NULL) don't get their timer restarted.
-        if voucher.activated_utc is None and voucher.status == VoucherStatus.UNUSED:
-            voucher.activated_utc = current_time
-
-        grant_start = floor_to_minute(current_time)
-        grant_end = grant_start + timedelta(minutes=voucher.duration_minutes)
-        grant_end = ceil_to_minute(grant_end)
-
-        grant = AccessGrant(
-            voucher_code=code,
-            booking_ref=voucher.booking_ref,
-            mac=mac,
-            device_id=mac,  # Use MAC as device_id for now
-            start_utc=grant_start,
-            end_utc=grant_end,
-            status=GrantStatus.PENDING,  # Will transition to ACTIVE after controller
-        )
-
-        voucher.redeemed_count += 1
-        voucher.last_redeemed_utc = current_time
-        if voucher.status == VoucherStatus.UNUSED:
-            voucher.status = VoucherStatus.ACTIVE
+        grant = make_voucher_grant(voucher, mac, current_time)
+        account_voucher_use(voucher, current_time)
 
         # Persist changes
         self.grant_repo.add(grant)
         self.voucher_repo.commit()  # Commits both voucher update and grant insert
 
         return grant
+
+    def check_captive_eligibility(self, code: str, mac: str) -> None:
+        """Check stable denial reasons without consuming a use or counting captive leases."""
+        voucher = self.voucher_repo.get_by_code(code)
+        if voucher is None:
+            raise VoucherRedemptionError("This code was not found.")
+        if voucher.status in {VoucherStatus.REVOKED, VoucherStatus.EXPIRED}:
+            raise VoucherRedemptionError("This code is no longer valid.")
+        if voucher.is_activated_for_expiry and voucher.expires_utc < datetime.now(UTC):
+            raise VoucherRedemptionError("This code has expired.")
+        if any(
+            grant.voucher_code == code and grant.reservation_deadline_utc is None
+            for grant in self.grant_repo.find_pending_or_active_by_mac(mac)
+        ):
+            raise VoucherRedemptionError("Your device is already authorized with this code.")
+        if (
+            self.grant_repo.count_active_by_voucher_code(code, include_leases=False)
+            >= voucher.max_devices
+        ):
+            raise VoucherDeviceLimitError("This code has reached its maximum number of devices.")
 
     def _check_voucher_capacity(self, voucher: Voucher, mac: str) -> None:
         """Check duplicate redemptions and the voucher's existing device limit."""

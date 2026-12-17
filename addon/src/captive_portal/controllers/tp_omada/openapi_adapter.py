@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from captive_portal.controllers.tp_omada.authorization_reply import require_authorization
 from captive_portal.controllers.tp_omada.base_client import OmadaClientError
 from captive_portal.controllers.tp_omada.openapi_client import OpenApiClient
 
@@ -173,9 +174,10 @@ class OmadaOpenApiAdapter:
         )
         path_mac = format_openapi_mac(mac)
         site_id = await self.get_site_id()
-        await self.client.post(
+        response = await self.client.post_authorization(
             self._hotspot_client_path(site_id, path_mac, "auth"),
         )
+        require_authorization(response)
         response_mac = path_mac.replace("-", ":")
         return {"grant_id": response_mac, "status": "active", "mac": response_mac}
 

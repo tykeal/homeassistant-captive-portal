@@ -169,6 +169,7 @@ def _migrate_accessgrant_omada_params(engine: Engine | Connection) -> None:
         "omada_vid": "VARCHAR(8)",
         "omada_ssid_name": "VARCHAR(64)",
         "omada_radio_id": "VARCHAR(2)",
+        "reservation_deadline_utc": "DATETIME",
     }
 
     with migration_connection(engine) as conn:

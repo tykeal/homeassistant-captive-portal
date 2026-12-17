@@ -3,6 +3,7 @@
 """Deterministic checks around a committed Omada settings cutover."""
 
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
 from threading import Event
 
@@ -73,6 +74,76 @@ async def test_old_check_cannot_install_after_two_saves(tmp_path: Path) -> None:
         assert monitor.snapshot is not None
         assert monitor.snapshot.revision == 3
         assert monitor.snapshot.runtime.base_url == "https://c.example.test"
+        _, report = read_settings(engine)
+        assert report is not None and report.settings_revision == 3
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_stable_save_converges_behind_full_budget_old_cycle(tmp_path: Path) -> None:
+    """Include observation, checks and publication in the cutoff after a stable save."""
+    from captive_portal.services import guest_omada_monitor as module
+
+    elapsed = 0.0
+    old_started = asyncio.Event()
+    complete_old = asyncio.Event()
+    sampled: list[int] = []
+    engine = create_engine(f"sqlite:///{tmp_path / 'timing.sqlite'}")
+    init_db(engine)
+
+    class TimedMonitor(module.GuestOmadaMonitor):
+        """Charge controlled time for each real offloaded SQLite operation."""
+
+        async def _db[**P, T](self, call: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+            """Model the observation and publication budgets without sleeping."""
+            nonlocal elapsed
+            elapsed += 2
+            return await super()._db(call, *args, **kwargs)
+
+    async def probe(config: OmadaConfig) -> OmadaRuntimeConfig:
+        """Spend the full network allocation even if another save occurred."""
+        nonlocal elapsed
+        sampled.append(config.settings_revision)
+        if config.settings_revision == 1:
+            old_started.set()
+            await complete_old.wait()
+        elapsed += 8
+        return OmadaRuntimeConfig(
+            selected_backend="legacy",
+            selection_reason="fake login accepted",
+            base_url=config.controller_url,
+            controller_id="0123456789ab",
+            site_name="Default",
+            verify_ssl=True,
+        )
+
+    def enable(config: OmadaConfig) -> bool:
+        """Accept each identical save as a distinct revision."""
+        config.intent = "enabled"
+        return True
+
+    monitor = TimedMonitor(engine, publish=True, check=probe, monotonic=lambda: elapsed)
+    try:
+        with Session(engine) as session:
+            assert save_settings(session, enable) is not None
+        old = asyncio.create_task(monitor.poll())
+        try:
+            await asyncio.wait_for(old_started.wait(), 2)
+            saved_at = elapsed
+            with Session(engine) as session:
+                for _ in range(2):
+                    assert save_settings(session, enable) is not None
+        finally:
+            complete_old.set()
+            await old
+        assert monitor.snapshot is None
+        assert read_settings(engine)[1] is None
+        elapsed += 2
+        await monitor.poll()
+        assert elapsed - saved_at == 24
+        assert sampled == [1, 3]
+        assert monitor.snapshot is not None and monitor.snapshot.revision == 3
         _, report = read_settings(engine)
         assert report is not None and report.settings_revision == 3
     finally:

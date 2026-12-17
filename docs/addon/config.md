@@ -454,7 +454,7 @@ ERROR: Site 'MyFacility' not found in Omada controller
 3. Click **Save**
 4. **Restart** the add-on for changes to take effect
 
-> **Note**: Configuration changes require add-on restart. Active guest sessions are preserved, but a brief service interruption will occur.
+> **Note**: Changes to add-on configuration require a restart. Omada settings saved on the **Omada** admin page do not. Active guest sessions are preserved during a restart, but a brief service interruption will occur.
 
 ## Environment Variable Mapping (Standalone)
 
@@ -495,6 +495,6 @@ Omada controller settings are primarily managed in the admin UI under **Omada**.
 | `omada_client_secret` | password | empty | Omada OpenAPI application Client Secret, encrypted when stored in the database |
 | `omada_openapi_mode` | list | `auto` | Backend selection mode: `auto`, `openapi`, or `legacy` |
 
-`auto` selects OpenAPI only when credentials are complete and the startup token probe succeeds; otherwise it selects legacy when legacy credentials are configured. `openapi` never falls back to legacy. `legacy` skips the OpenAPI probe. The selected backend is fixed until restart or settings reload.
+For captive access, `auto` prefers OpenAPI when it can authenticate and resolve the configured site. If those checks fail, it tries a configured legacy hotspot login. `openapi` never falls back to legacy; `legacy` skips OpenAPI. Each captive listener checks saved settings independently and can recover or change its selected backend without a restart or another save. Select **Disable** explicitly to turn off Wi-Fi authorization while retaining saved credentials.
 
 OpenAPI uses the existing controller URL, site name, controller ID, and SSL verification setting. Configure the Omada hotspot portal profile with a duration longer than the longest expected grant because the add-on, not an OpenAPI duration body, enforces expiry and calls unauth on the selected backend.

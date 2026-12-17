@@ -131,6 +131,8 @@ class GrantService:
 
         if grant.status == GrantStatus.REVOKED:
             raise GrantOperationError(f"Cannot extend revoked grant {grant_id}")
+        if grant.reservation_deadline_utc is not None:
+            raise GrantOperationError("Cannot extend an unconfirmed captive authorization")
 
         # Extend end_utc and ceil to next minute
         new_end = grant.end_utc + timedelta(minutes=additional_minutes)

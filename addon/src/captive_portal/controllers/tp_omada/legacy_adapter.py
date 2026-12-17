@@ -6,6 +6,7 @@ import math
 from datetime import UTC, datetime
 from typing import Any
 
+from captive_portal.controllers.tp_omada.authorization_reply import require_authorization
 from captive_portal.controllers.tp_omada.legacy_client import (
     OmadaLegacyClient,
 )
@@ -33,21 +34,25 @@ class OmadaLegacyAdapter:
         self,
         endpoint: str,
         payload: dict[str, Any],
+        *,
+        authorize: bool = False,
     ) -> dict[str, Any]:
         """POST to the legacy client, opening a request-local session if needed.
 
         Args:
             endpoint: Legacy controller endpoint.
             payload: JSON payload.
+            authorize: Send a captive write without automatic replay.
 
         Returns:
             Parsed legacy controller response.
         """
+        post = self.client.post_authorization if authorize else self.client.post_with_retry
         active_client = getattr(self.client, "_client", None)
         if active_client is not None and not getattr(active_client, "is_closed", False):
-            return await self.client.post_with_retry(endpoint, payload)
+            return await post(endpoint, payload)
         async with self.client:
-            return await self.client.post_with_retry(endpoint, payload)
+            return await post(endpoint, payload)
 
     @staticmethod
     def _apply_auth_mode_params(
@@ -118,12 +123,11 @@ class OmadaLegacyAdapter:
         Returns:
             dict with keys:
                 - grant_id: Controller-assigned grant identifier
-                - status: Grant status ("active" or "pending")
+                - status: Confirmed active status
                 - mac: Echo of authorized MAC
 
         Raises:
             OmadaClientError: On controller errors
-            OmadaRetryExhaustedError: If retries exhausted
         """
         # Calculate authorization duration in milliseconds
         now = datetime.now(UTC)
@@ -156,14 +160,13 @@ class OmadaLegacyAdapter:
         if download_limit_kbps:
             payload["downKbps"] = download_limit_kbps
 
-        # Call controller authorize endpoint with retry
         endpoint = f"/{self.client.controller_id}/api/v2/hotspot/extPortal/auth"
-        response = await self._post_with_managed_client(endpoint, payload)
-
-        result = response.get("result", {})
+        response = await self._post_with_managed_client(endpoint, payload, authorize=True)
+        result = require_authorization(response)
+        grant_id = result.get("clientId")
         return {
-            "grant_id": result.get("clientId", mac),  # Use MAC as fallback ID
-            "status": "active" if result.get("authorized") else "pending",
+            "grant_id": grant_id if isinstance(grant_id, str) and grant_id else mac,
+            "status": "active",
             "mac": mac,
         }
 

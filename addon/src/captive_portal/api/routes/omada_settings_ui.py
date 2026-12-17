@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 from asyncio import to_thread
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, cast
 from urllib.parse import quote_plus
@@ -20,11 +21,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, select
 
 from captive_portal._version import __version__
 from captive_portal.api.routes.admin_redirects import safe_admin_redirect
 from captive_portal.api.routes.omada_settings_helpers import (
+    AdminOmadaProbe,
     OmadaFormData,
     rebuild_runtime_after_save,
 )
@@ -46,7 +50,11 @@ from captive_portal.api.routes.omada_settings_helpers import (
 from captive_portal.models.admin_user import AdminUser
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.persistence.database import get_session
-from captive_portal.persistence.omada_reload_repository import save_settings
+from captive_portal.persistence.omada_reload_repository import (
+    guest_display_state,
+    read_settings,
+    save_settings,
+)
 from captive_portal.security.credential_encryption import (
     encrypt_credential,
 )
@@ -102,18 +110,6 @@ def _get_current_admin(request: Request, db: Session = Depends(get_session)) -> 
         )
 
     return admin
-
-
-def _read_omada_config(session: Session) -> OmadaConfig:
-    """Load the OmadaConfig singleton or return unpersisted defaults.
-
-    Args:
-        session: Database session.
-
-    Returns:
-        OmadaConfig record (id=1).
-    """
-    return session.get(OmadaConfig, 1) or OmadaConfig()
 
 
 class _InvalidSettingsForm(ValueError):
@@ -182,17 +178,52 @@ def _settings_error_redirect(root: str, message: str) -> RedirectResponse:
     return safe_admin_redirect(root, f"/admin/omada-settings/?error={quote_plus(message)}")
 
 
-async def _rebuild_runtime_after_save(config: OmadaConfig, app_state: Any) -> str | None:
-    """Rebuild runtime config using this module's patchable tester.
+def _publish_admin_probe(
+    session: Session, app_state: Any, revision: int, probe: AdminOmadaProbe
+) -> bool:
+    """Install a tested candidate only while the saved revision is still current."""
+    try:
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        statement = select(OmadaConfig.settings_revision).where(OmadaConfig.id == 1)
+        if session.exec(statement).first() != revision:
+            return False
+        _set_runtime_omada_config(app_state, probe.runtime)
+        app_state.omada_admin_probe = (revision, probe.status)
+        return True
+    except SQLAlchemyError:
+        logger.warning("Could not verify the saved settings for the admin connection test")
+        return False
+    finally:
+        session.rollback()
 
-    Args:
-        config: Persisted Omada configuration.
-        app_state: FastAPI application state.
 
-    Returns:
-        Error message when rebuild or connectivity failed.
-    """
-    return await rebuild_runtime_after_save(config, app_state, _test_omada_connection)
+async def _rebuild_runtime_after_save(
+    config: OmadaConfig, app_state: Any, session: Session
+) -> str | None:
+    """Probe outside SQLite, then fence publication against settings commits."""
+    probe = await rebuild_runtime_after_save(config, _test_omada_connection)
+    if await to_thread(_publish_admin_probe, session, app_state, config.settings_revision, probe):
+        return probe.error
+    return None
+
+
+async def _settings_page_state(session: Session, app_state: Any) -> dict[str, Any]:
+    """Read settings and guest evidence together and label matching admin evidence."""
+    try:
+        config, report = await to_thread(read_settings, cast(Engine, session.get_bind()))
+        guest_status = guest_display_state(config, report, datetime.now(UTC))
+    except (SQLAlchemyError, ValueError):
+        logger.warning("Could not read Omada settings and guest status")
+        return {"config": OmadaConfig(), "guest_status": "unavailable", "admin_status": "Not run"}
+
+    revision, result = getattr(app_state, "omada_admin_probe", (None, "Not run"))
+    return {
+        "config": config,
+        "has_password": bool(config.encrypted_password),
+        "settings_available": True,
+        "guest_status": guest_status,
+        "admin_status": result if config.settings_revision == revision else "Not run",
+    }
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -214,16 +245,12 @@ async def get_omada_settings(
         HTML response with Omada settings template.
     """
     csrf_token = csrf.generate_token()
-    config = _read_omada_config(session)
-
     response = templates.TemplateResponse(
         request=request,
         name="admin/omada_settings.html",
         context={
-            "config": config,
+            **await _settings_page_state(session, request.app.state),
             "csrf_token": csrf_token,
-            "has_password": bool(config.encrypted_password),
-            "connection_status": await _test_omada_connection(request.app.state),
             "success_message": request.query_params.get("success"),
             "error_message": request.query_params.get("error"),
         },
@@ -310,12 +337,7 @@ async def update_omada_settings(
     except _InvalidSettingsForm as exc:
         return _settings_error_redirect(root, str(exc))
 
-    # Rebuild app.state.omada_config and test connection
-    error_msg = None
-    if config.intent == "enabled" and (config.omada_configured or config.openapi_configured):
-        error_msg = await _rebuild_runtime_after_save(config, request.app.state)
-    else:
-        _set_runtime_omada_config(request.app.state, None)
+    error_msg = await _rebuild_runtime_after_save(config, request.app.state, session)
 
     audit_service = AuditService(session)
     await audit_service.log_admin_action(
