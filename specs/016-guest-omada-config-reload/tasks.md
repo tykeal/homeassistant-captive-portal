@@ -21,7 +21,7 @@ is a regression boundary, not a feature target.
 
 ## Phase 1: Setup
 
-- [ ] T001 Sync the locked development environment with `uv sync --locked --project addon --all-extras` using `addon/pyproject.toml` and `addon/uv.lock`; run the baseline commands in `specs/016-guest-omada-config-reload/quickstart.md` and record results before changing code.
+- [X] T001 Sync the locked development environment with `uv sync --locked --project addon --all-extras` using `addon/pyproject.toml` and `addon/uv.lock`; run the baseline commands in `specs/016-guest-omada-config-reload/quickstart.md` and record results before changing code.
 - [ ] T002 Create `tests/integration/omada_reload_harness.py` with deterministic timers, per-listener/per-revision controller fakes, a temporary file-backed SQLite DB, and controllable probe, dispatch and completion barriers; use separate settings, state, engines and sessions with both real app lifespans.
 
 ## Phase 2: Foundational — Atomic Settings and Private Evidence
@@ -35,9 +35,9 @@ is a regression boundary, not a feature target.
 
 ### Green
 
-- [ ] T006 Add revision, UTC acceptance time and intent to `addon/src/captive_portal/models/omada_config.py`, register the private singleton from new `addon/src/captive_portal/models/omada_guest_status.py` in `addon/src/captive_portal/models/__init__.py`, and extend `init_db` in `addon/src/captive_portal/persistence/database.py` with an idempotent, concurrent-safe schema upgrade/backfill.
-- [ ] T007 Add short SQLite writer and fresh reader operations in new `addon/src/captive_portal/persistence/omada_reload_repository.py`: acquire the write lock before reading retained fields, atomically assign revision and accepted UTC, and fence guest publication by revision/token. Route `_migrate_omada_settings` in `addon/src/captive_portal/services/config_migration.py` through the same writer and keep migration precedence and accepted-save guards.
-- [ ] T008 Wire app-local engine/session bindings in `addon/src/captive_portal/app.py`, `addon/src/captive_portal/guest_app.py`, `addon/src/captive_portal/api/routes/guest_portal.py` and `addon/src/captive_portal/api/routes/omada_settings_ui.py` to pass T004's real-route isolation cases without substituting DB dependencies; preserve separate app state, controllers, tokens and lifespans.
+- [X] T006 Add revision, UTC acceptance time and intent to `addon/src/captive_portal/models/omada_config.py`, register the private singleton from new `addon/src/captive_portal/models/omada_guest_status.py` in `addon/src/captive_portal/models/__init__.py`, and extend `init_db` in `addon/src/captive_portal/persistence/database.py` with an idempotent, concurrent-safe schema upgrade/backfill.
+- [X] T007 Add short SQLite writer and fresh reader operations in new `addon/src/captive_portal/persistence/omada_reload_repository.py`: acquire the write lock before reading retained fields, atomically assign revision and accepted UTC, and fence guest publication by revision/token. Route `_migrate_omada_settings` in `addon/src/captive_portal/services/config_migration.py` through the same writer and keep migration precedence and accepted-save guards.
+- [X] T008 Wire app-local engine/session bindings in `addon/src/captive_portal/app.py`, `addon/src/captive_portal/guest_app.py`, `addon/src/captive_portal/api/routes/guest_portal.py` and `addon/src/captive_portal/api/routes/omada_settings_ui.py` to pass T004's real-route isolation cases without substituting DB dependencies; preserve separate app state, controllers, tokens and lifespans.
 
 **Checkpoint**: Fresh install, on-disk upgrade, and concurrent initialization
 preserve existing data; a committed revision is authoritative before any test
