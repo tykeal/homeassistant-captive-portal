@@ -152,6 +152,13 @@ class GuestOmadaMonitor:
                     return
             else:
                 self.snapshot = None
+            if (
+                config.intent != "enabled"
+                and prior is not None
+                and prior.settings_revision == config.settings_revision
+                and prior.state == self._check_state(config, None)
+            ):
+                return
             await self._refresh(config, prior)
         except (SQLAlchemyError, TimeoutError, ValueError):
             if epoch == self._invalidation:
