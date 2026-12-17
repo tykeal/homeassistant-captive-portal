@@ -84,6 +84,21 @@ class CSRFProtection:
                 detail="CSRF token validation failed",
             )
 
+    def allows_json(self, request: Request) -> bool:
+        """Compare only issued-format cookie and header values for account JSON."""
+        cookie = request.cookies.get(self.config.cookie_name, "")
+        headers = request.headers.getlist(self.config.header_name)
+        if len(headers) != 1:
+            return False
+        token = headers[0]
+        width = (self.config.token_length * 8 + 5) // 6
+        return (
+            len(cookie) == len(token) == width
+            and _is_safe_csrf_cookie_value(cookie)
+            and _is_safe_csrf_cookie_value(token)
+            and secrets.compare_digest(cookie, token)
+        )
+
     async def _extract_request_token(self, request: Request) -> str | None:
         """Extract CSRF token from form field or header."""
         # Check header first (simpler)

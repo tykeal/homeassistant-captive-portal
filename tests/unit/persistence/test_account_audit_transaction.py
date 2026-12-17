@@ -13,7 +13,7 @@ from sqlmodel import Session, create_engine, select
 from captive_portal.models.admin_user import AdminUser
 from captive_portal.models.audit_log import AuditLog
 from captive_portal.persistence.database import init_db
-from captive_portal.services.admin_account_service import AccountStorageUnavailable, account_write
+from captive_portal.services.account_audit import AccountStorageUnavailable, account_write
 from captive_portal.services.audit_service import AuditService
 
 

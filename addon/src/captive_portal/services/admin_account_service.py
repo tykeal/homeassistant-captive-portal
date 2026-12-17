@@ -1,96 +1,42 @@
 # SPDX-FileCopyrightText: 2026 Andrew Grimberg <tykeal@bardicgrove.org>
 # SPDX-License-Identifier: Apache-2.0
-"""Transactions for administrative account mutations."""
+"""Guarded administrative account and credential workflows."""
 
 import asyncio
-import logging
-from collections.abc import Callable
-from dataclasses import dataclass
-from enum import StrEnum
-from sqlite3 import Error as SQLiteError
+from dataclasses import dataclass, field
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, select
 
 from captive_portal.models.admin_user import AdminRole, AdminUser
-from captive_portal.models.audit_log import AuditLog
 from captive_portal.persistence.admin_repositories import AdminUserRepository
 from captive_portal.persistence.database import run_db_work
 from captive_portal.security.admin_credential_limits import AttemptBudget, CredentialWorkers
 from captive_portal.security.password_hashing import hash_admin_password, verify_admin_password
 from captive_portal.security.password_policy import password_allowed
-from captive_portal.security.session_middleware import SessionConfig, SessionStore, StaffPrincipal
-from captive_portal.services.audit_service import AuditService
+from captive_portal.security.session_middleware import SessionConfig, SessionStore
+from captive_portal.services.account_audit import (
+    AccountAction,
+    AccountAuthority,
+    AccountDenied,
+    AccountStorageUnavailable,
+    AuditChanges,
+    AuditIdentity,
+    Reason,
+    account_write,
+    staff_write,
+    stage_account_event,
+)
 from captive_portal.utils.time_utils import as_utc, utc_now
-
-logger = logging.getLogger(__name__)
-
-type AccountAction = Literal[
-    "admin.bootstrap",
-    "admin.login",
-    "admin.account.create",
-    "admin.account.update",
-    "admin.account.deactivate",
-    "admin.account.reactivate",
-    "admin.account.delete",
-    "admin.password.change",
-    "admin.account.list",
-]
 
 # Deliberately never matched to an account; only supplies equivalent Argon2 work.
 _DUMMY_PHC = (
     "$argon2id$v=19$m=65536,t=3,p=4$AAAAAAAAAAAAAAAAAAAAAA$"
     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 )
-
-
-class Reason(StrEnum):
-    """Fixed account audit reason codes."""
-
-    INVALID_CREDENTIALS = "invalid_credentials"
-    SETUP_COMPLETE = "setup_complete"
-    POLICY = "password_policy"
-    VALIDATION = "invalid_input"
-    TOO_LARGE = "body_too_large"
-    ATTEMPTS = "attempt_budget"
-    UNAVAILABLE = "temporarily_unavailable"
-    STALE = "stale_state"
-    SESSION = "ineligible_session"
-    ROLE = "insufficient_role"
-    CSRF = "invalid_csrf"
-    NOT_FOUND = "account_not_found"
-    DUPLICATE = "duplicate_identity"
-    LAST_ADMIN = "last_active_admin"
-    SELF_REMOVE = "self_removal"
-    CURRENT_MISMATCH = "current_verification_failed"
-    UNCHANGED = "unchanged_credential"
-
-
-@dataclass(frozen=True, slots=True)
-class AuditIdentity:
-    """A stored-account snapshot suitable for audit."""
-
-    account_id: UUID
-    username: str
-    role: AdminRole
-
-    @classmethod
-    def from_account(cls, account: AdminUser) -> "AuditIdentity":
-        """Build a snapshot only from an already resolved account."""
-        return cls(account.id, account.username, account.role)
-
-
-class AccountDenied(Exception):
-    """An expected refusal, carrying only a fixed reason and trusted target."""
-
-    def __init__(self, reason: Reason, target: AuditIdentity | None = None) -> None:
-        """Record the refusal code and optional persisted target."""
-        super().__init__(reason.value)
-        self.reason = reason
-        self.target = target
 
 
 class AccountSecurity:
@@ -102,104 +48,30 @@ class AccountSecurity:
         self.workers = CredentialWorkers()
 
 
-class AccountStorageUnavailable(Exception):
-    """The account operation could not safely access storage."""
+@dataclass(frozen=True, slots=True)
+class AccountEdit:
+    """Proposed profile state; None represents an omitted field, never an explicit null."""
+
+    email: str | None = None
+    role: AdminRole | None = None
+    active: bool | None = None
 
 
-def _rollback_connection(connection: Connection) -> None:
-    """Discard uncommitted SQL even if a failed commit deactivated the ORM transaction."""
-    if not connection.closed and not connection.invalidated:
-        try:
-            connection.connection.rollback()
-        except SQLiteError:
-            connection.invalidate()
+@dataclass(frozen=True, slots=True)
+class NewAccount:
+    """Validated identity and explicit role submitted for account creation."""
 
-
-def account_write[T](
-    engine: Engine,
-    mutate: Callable[[Session], T],
-    *,
-    finalize: Callable[[Session, T], None] | None = None,
-) -> T:
-    """Take the SQLite writer before deciding and committing an audited mutation.
-
-    The optional finalizer owns the commit and may serialize it with session
-    state. The callback and any finalizer run entirely on the owning worker.
-    """
-    try:
-        with Session(engine, expire_on_commit=False) as db:
-            connection = db.connection()
-            try:
-                connection.exec_driver_sql("BEGIN IMMEDIATE")
-                result = mutate(db)
-                db.flush()
-                if finalize is None:
-                    db.commit()
-                else:
-                    finalize(db, result)
-                return result
-            except Exception:
-                _rollback_connection(connection)
-                raise
-    except SQLAlchemyError:
-        raise AccountStorageUnavailable("Account storage unavailable") from None
-
-
-def stage_account_event(
-    db: Session,
-    action: AccountAction,
-    *,
-    actor: AuditIdentity | None,
-    target: AuditIdentity | None,
-    reason: Reason | None = None,
-) -> None:
-    """Stage an attributable event built solely from approved audit fields."""
-    meta = {}
-    if actor is not None:
-        meta["actor_id"] = str(actor.account_id)
-    if target is not None:
-        meta["target_username"] = target.username
-    if reason is not None:
-        meta["reason"] = reason.value
-    AuditService(db).stage(
-        AuditLog(
-            actor=actor.username if actor else "unknown",
-            role_snapshot=actor.role.value if actor else None,
-            action=action,
-            target_type="admin_account",
-            target_id=str(target.account_id) if target else None,
-            outcome="denied" if reason is not None else "success",
-            meta=meta,
-        )
-    )
-
-
-def record_account_denial(
-    engine: Engine,
-    action: AccountAction,
-    reason: Reason,
-    principal: StaffPrincipal | None,
-    target: AuditIdentity | None,
-) -> None:
-    """Best-effort independent denial audit, never emitting raw diagnostics."""
-
-    def stage(db: Session) -> None:
-        """Resolve the actor by trusted request identity and stage the denial."""
-        account = db.get(AdminUser, principal.account_id) if principal is not None else None
-        actor = AuditIdentity.from_account(account) if account is not None else None
-        stage_account_event(db, action, actor=actor, target=target, reason=reason)
-
-    try:
-        account_write(engine, stage)
-    except Exception as exc:  # noqa: BLE001 - No inputs or SQL bindings in diagnostics.
-        logger.error("Account denial audit unavailable (%s)", type(exc).__name__)
+    username: str
+    email: str
+    role: AdminRole
+    password: str = field(repr=False)
 
 
 async def new_password_hash(
     security: AccountSecurity, password: str, *, username: str, email: str
 ) -> str:
     """Validate a new credential and hash its exact value on a bounded worker."""
-    if not password_allowed(password, username=username, email=email):
+    if not await run_db_work(password_allowed, password, username=username, email=email):
         raise AccountDenied(Reason.POLICY)
     return await hash_admin_password(security.workers, password)
 
@@ -316,3 +188,170 @@ async def sign_in(
         raise
     assert published is not None
     return account, published
+
+
+def read_accounts(engine: Engine) -> list[AdminUser]:
+    """Read account records in the exact stored username order."""
+    try:
+        with Session(engine) as db:
+            return list(db.exec(select(AdminUser).order_by(AdminUser.username)).all())
+    except SQLAlchemyError:
+        raise AccountStorageUnavailable("Account storage unavailable") from None
+
+
+async def create_account(
+    engine: Engine,
+    authority: AccountAuthority,
+    security: AccountSecurity,
+    new: NewAccount,
+) -> AdminUser:
+    """Create an explicitly assigned active account with checked unique identity."""
+    hashed = await new_password_hash(security, new.password, username=new.username, email=new.email)
+
+    def create(db: Session, actor: AdminUser) -> AdminUser:
+        """Check username and email atomically with account creation."""
+        repo = AdminUserRepository(db)
+        duplicate = repo.get_by_username(new.username)
+        if duplicate is not None:
+            raise AccountDenied(Reason.DUPLICATE, AuditIdentity.from_account(duplicate))
+        if repo.email_in_use(new.email):
+            raise AccountDenied(Reason.DUPLICATE)
+        account = AdminUser(
+            username=new.username, email=new.email, role=new.role, password_hash=hashed
+        )
+        db.add(account)
+        stage_account_event(
+            db,
+            "admin.account.create",
+            actor=AuditIdentity.from_account(actor),
+            target=AuditIdentity.from_account(account),
+            changes=AuditChanges(new_active=True, new_role=new.role),
+        )
+        return account
+
+    return await run_db_work(staff_write, engine, authority, create)
+
+
+def _get_target(db: Session, account_id: UUID) -> AdminUser:
+    """Resolve the mutation target only after validating the locked actor."""
+    target = db.get(AdminUser, account_id)
+    if target is None:
+        raise AccountDenied(Reason.NOT_FOUND)
+    return target
+
+
+def _protect_last_admin(db: Session, target: AdminUser, *, retains_admin: bool) -> None:
+    """Leave at least one active administrator if the proposed state removes one."""
+    if (
+        target.active
+        and target.role == AdminRole.ADMIN
+        and not retains_admin
+        and not AdminUserRepository(db).has_other_active_admin(target.id)
+    ):
+        raise AccountDenied(Reason.LAST_ADMIN, AuditIdentity.from_account(target))
+
+
+def _stage_profile_edit(
+    db: Session, actor: AuditIdentity, target: AdminUser, edit: AccountEdit
+) -> bool:
+    """Apply one proposed final state and stage separate profile/status audit if needed."""
+    role = target.role if edit.role is None else edit.role
+    active = target.active if edit.active is None else edit.active
+    _protect_last_admin(db, target, retains_admin=active and role == AdminRole.ADMIN)
+    profile_fields: list[Literal["email", "role", "active", "password"]] = []
+    before_role = target.role
+    before_active = target.active
+    if edit.email is not None and edit.email != target.email:
+        if AdminUserRepository(db).email_in_use(edit.email, excluding=target.id):
+            raise AccountDenied(Reason.DUPLICATE, AuditIdentity.from_account(target))
+        target.email = edit.email
+        profile_fields.append("email")
+    if role != before_role:
+        target.role = role
+        profile_fields.append("role")
+    revoked = before_active and not active
+    target.active = active
+    status_changed = active != before_active
+    if status_changed or role != before_role:
+        target.version += 1
+    if revoked:
+        target.session_generation += 1
+    _stage_edit_events(db, actor, target, tuple(profile_fields), before_role, before_active)
+    return revoked
+
+
+def _stage_edit_events(
+    db: Session,
+    actor: AuditIdentity,
+    target: AdminUser,
+    fields: tuple[Literal["email", "role", "active", "password"], ...],
+    previous_role: AdminRole,
+    previous_active: bool,
+) -> None:
+    """Record a profile edit, an active-state edit, or a successful no-op."""
+    identity = AuditIdentity.from_account(target)
+    status_changed = previous_active != target.active
+    if fields or not status_changed:
+        role_changed = previous_role != target.role
+        stage_account_event(
+            db,
+            "admin.account.update",
+            actor=actor,
+            target=identity,
+            changes=AuditChanges(
+                fields,
+                old_role=previous_role if role_changed else None,
+                new_role=target.role if role_changed else None,
+            ),
+        )
+    if status_changed:
+        action: AccountAction = (
+            "admin.account.reactivate" if target.active else "admin.account.deactivate"
+        )
+        stage_account_event(
+            db,
+            action,
+            actor=actor,
+            target=identity,
+            changes=AuditChanges(("active",), old_active=previous_active, new_active=target.active),
+        )
+
+
+async def edit_account(
+    engine: Engine, authority: AccountAuthority, account_id: UUID, edit: AccountEdit
+) -> tuple[AdminUser, bool]:
+    """Edit profile and authorization state; indicate whether to clear initiating cookies."""
+
+    def update(db: Session, actor: AdminUser) -> tuple[AdminUser, bool]:
+        """Snapshot the actor before applying a possibly self-directed change."""
+        identity = AuditIdentity.from_account(actor)
+        target = _get_target(db, account_id)
+        return target, _stage_profile_edit(db, identity, target, edit)
+
+    account, revoked = await run_db_work(
+        staff_write,
+        engine,
+        authority,
+        update,
+        revoke=lambda result: result[0].id if result[1] else None,
+    )
+    return account, revoked and authority.principal.account_id == account_id
+
+
+async def remove_account(engine: Engine, authority: AccountAuthority, account_id: UUID) -> None:
+    """Permanently remove a target without removing the actor or the last active admin."""
+
+    def delete(db: Session, actor: AdminUser) -> UUID:
+        """Protect the last active admin and retain audit identity after deletion."""
+        target = _get_target(db, account_id)
+        identity = AuditIdentity.from_account(target)
+        if actor.id == target.id:
+            raise AccountDenied(Reason.SELF_REMOVE, identity)
+        _protect_last_admin(db, target, retains_admin=False)
+        stage_account_event(
+            db, "admin.account.delete", actor=AuditIdentity.from_account(actor), target=identity
+        )
+        db.delete(target)
+        return account_id
+
+    await run_db_work(staff_write, engine, authority, delete, revoke=lambda removed: removed)

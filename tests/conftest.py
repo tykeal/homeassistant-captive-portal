@@ -97,7 +97,9 @@ def app(db_engine: Engine) -> FastAPI:
     test_app.state.ha_client = mock_ha
 
     # Add session middleware
-    test_app.add_middleware(SessionMiddleware, config=session_config, store=session_store)
+    test_app.add_middleware(
+        SessionMiddleware, config=session_config, store=session_store, resolve_current_account=True
+    )
 
     # Register routes
     from captive_portal.api.routes import (

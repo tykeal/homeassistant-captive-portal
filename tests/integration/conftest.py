@@ -96,7 +96,9 @@ def app(db_engine: Engine) -> FastAPI:
     test_app.state.session_store = session_store
     test_app.state.account_security = AccountSecurity()
     test_app.state.db_engine = db_engine
-    test_app.add_middleware(SessionMiddleware, config=session_config, store=session_store)
+    test_app.add_middleware(
+        SessionMiddleware, config=session_config, store=session_store, resolve_current_account=True
+    )
 
     # Provide a default mock HAClient so discovery-dependent routes work
     from unittest.mock import AsyncMock, MagicMock

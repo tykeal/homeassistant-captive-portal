@@ -33,6 +33,7 @@ from captive_portal.security.session_middleware import (
     SessionMiddleware,
     SessionStore,
 )
+from captive_portal.services.admin_account_service import AccountSecurity
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -45,6 +46,8 @@ def logout_app(db_engine: Engine) -> FastAPI:
     from captive_portal.api.routes import admin_auth, admin_logout_ui
 
     test_app = FastAPI()
+    test_app.state.db_engine = db_engine
+    test_app.state.account_security = AccountSecurity()
     session_config = SessionConfig(cookie_secure=False)
     session_store = SessionStore()
     test_app.state.session_config = session_config

@@ -3,18 +3,62 @@
 """Integration tests for audit log completeness across all operations."""
 
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from sqlmodel import select
+from sqlmodel import Session, select
 
 from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.models.audit_log import AuditLog
 from captive_portal.persistence.database import get_session
 from captive_portal.security.password_hashing import hash_password
+from tests.integration.admin_account_harness import ACCOUNTS, account_listener, staff_client
 
 if TYPE_CHECKING:
     from httpx import AsyncClient
+
+
+@pytest.mark.asyncio
+async def test_account_mutations_have_attributable_safe_audit(tmp_path: Path) -> None:
+    """Audit the stable target before deletion and keep raw submissions out of records."""
+    async with account_listener(
+        tmp_path / "account-audit.sqlite", {"willow": AdminRole.ADMIN, "cedar": AdminRole.AUDITOR}
+    ) as (admin, ids):
+        async with staff_client(admin, "willow") as client:
+            path = f"{ACCOUNTS}/{ids['cedar']}"
+            change = await client.patch(
+                path, json={"role": "operator", "active": False, "email": "new@example.com"}
+            )
+            assert change.status_code == 200
+            assert (await client.patch(path, json={"active": True})).status_code == 200
+            bad = await client.patch(
+                path,
+                content=b'{"password":"parse-sentinel',
+                headers={"Content-Type": "application/json"},
+            )
+            assert bad.status_code == 422 and "parse-sentinel" not in bad.text
+            assert (await client.delete(path)).status_code == 204
+        with Session(admin.app.state.db_engine) as db:
+            stmt = select(AuditLog).where(AuditLog.target_id == str(ids["cedar"]))
+            entries = list(db.exec(stmt).all())
+            actions = {entry.action for entry in entries}
+            assert actions == {
+                "admin.account.update",
+                "admin.account.deactivate",
+                "admin.account.reactivate",
+                "admin.account.delete",
+            }
+            assert all(
+                entry.actor == "willow" and entry.role_snapshot == "admin" for entry in entries
+            )
+            assert all(
+                entry.timestamp_utc and entry.meta and entry.meta["target_username"] == "cedar"
+                for entry in entries
+            )
+            details = repr([entry.meta for entry in entries])
+            assert "new@example.com" not in details and "parse-sentinel" not in details
+            assert any(row.outcome == "denied" for row in entries)
 
 
 @pytest.mark.asyncio

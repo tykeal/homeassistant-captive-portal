@@ -4,12 +4,50 @@
 
 """Integration tests for adding additional admin accounts."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlmodel import Session, select
 
-from captive_portal.models.admin_user import AdminUser
+from captive_portal.models.admin_user import AdminRole, AdminUser
+from tests.integration.admin_account_harness import ACCOUNTS, account_listener, staff_client
+
+
+@pytest.mark.asyncio
+async def test_generation_survives_reactivation_and_username_recreation(tmp_path: Path) -> None:
+    """Reactivation or reuse of a username must never revive already-issued cookies."""
+    roles = {"willow": AdminRole.ADMIN, "cedar": AdminRole.AUDITOR}
+    async with (
+        account_listener(tmp_path / "account-generations.sqlite", roles) as (admin, ids),
+        staff_client(admin, "willow") as willow,
+        staff_client(admin, "cedar") as one,
+        staff_client(admin, "cedar") as two,
+    ):
+        path = f"{ACCOUNTS}/{ids['cedar']}"
+        old_ids = [client.cookies["session_id"] for client in (one, two)]
+        assert (
+            await willow.patch(path, json={"active": False, "role": "viewer"})
+        ).status_code == 200
+        assert (await one.get("/api/grants/")).status_code == 401
+        assert (await two.get("/api/grants/")).status_code == 401
+        assert (await willow.patch(path, json={"active": True})).status_code == 200
+        assert (await one.get("/api/grants/")).status_code == 401
+        async with staff_client(admin, "cedar") as fresh:
+            assert fresh.cookies["session_id"] not in old_ids
+            assert (await fresh.get("/api/grants/")).status_code == 200
+            assert (await willow.delete(path)).status_code == 204
+            created = await willow.post(
+                ACCOUNTS,
+                json={
+                    "username": "cedar",
+                    "email": "cedar@example.com",
+                    "role": "viewer",
+                    "password": "suede mountain cabinet",
+                },
+            )
+            assert created.status_code == 201 and created.json()["id"] != str(ids["cedar"])
+            assert (await fresh.get("/api/grants/")).status_code == 401
 
 
 @pytest.fixture
@@ -163,7 +201,6 @@ class TestAddAdditionalAdmin:
         assert response.status_code == 409
         assert "email" in response.json().get("detail", "").lower()
 
-    @pytest.mark.skip(reason="Password validation not yet implemented - Phase 4")
     def test_new_admin_requires_strong_password(
         self, client: Any, bootstrapped_admin: dict[str, Any]
     ) -> None:

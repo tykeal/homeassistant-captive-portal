@@ -196,6 +196,15 @@ class SessionStore:
         """Delete a session under the gate without blocking the request loop."""
         return await run_db_work(self.delete, session_id)
 
+    def purge_account(self, account_id: UUID) -> None:
+        """Drop all local sessions for an account after its revocation commits."""
+        with self.finalization_gate:
+            sessions = [
+                key for key, value in self._sessions.items() if value.admin_id == account_id
+            ]
+            for key in sessions:
+                self.delete(key)
+
     def eligible(self, session_id: str, config: SessionConfig) -> SessionData | None:
         """Check store membership and expiry, deleting an expired session."""
         with self.finalization_gate:
