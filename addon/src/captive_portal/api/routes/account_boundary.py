@@ -24,7 +24,10 @@ from captive_portal.security.admin_credential_limits import (
 )
 from captive_portal.security.csrf import get_csrf_protection
 from captive_portal.security.password_policy import PasswordPolicyUnavailable
-from captive_portal.security.session_middleware import require_current_admin
+from captive_portal.security.session_middleware import (
+    require_current_admin,
+    require_staff_principal,
+)
 from captive_portal.services.account_audit import (
     AccountAction,
     AccountAuthority,
@@ -61,6 +64,7 @@ _DETAILS: dict[Reason, tuple[int, str]] = {
 _CREDENTIAL_ACTIONS: dict[str, AccountAction] = {
     "/api/admin/auth/bootstrap": "admin.bootstrap",
     "/api/admin/auth/login": "admin.login",
+    "/api/admin/auth/password": "admin.password.change",
 }
 _ACCOUNT_ACTIONS: dict[tuple[str, str], AccountAction] = {
     ("GET", "/api/admin/accounts"): "admin.account.list",
@@ -131,9 +135,13 @@ def clear_account_cookies(request: Request, response: Response) -> None:
 
 
 def _authorize_account(request: Request, action: AccountAction) -> None:
-    """Apply current administrator and CSRF checks before parsing or target lookup."""
+    """Apply live role and CSRF checks before parsing or target lookup."""
     try:
-        principal = require_current_admin(request)
+        principal = (
+            require_staff_principal(request)
+            if action == "admin.password.change"
+            else require_current_admin(request)
+        )
     except HTTPException as exc:
         raise AccountDenied(Reason.SESSION if exc.status_code == 401 else Reason.ROLE) from None
     if action == "admin.account.list":
@@ -214,8 +222,13 @@ async def _denial(
             )
             else None
         )
+        target_id = (
+            principal.account_id
+            if action == "admin.password.change" and principal is not None
+            else _target_hint(request)
+        )
         await run_db_work(
-            record_account_denial, engine, action, reason, principal, target, _target_hint(request)
+            record_account_denial, engine, action, reason, principal, target, target_id
         )
     status, detail = _DETAILS[reason]
     headers = {"Cache-Control": "no-store"}
@@ -271,7 +284,7 @@ class AccountRoute(APIRoute):
 
     async def _prepare(self, request: Request, action: AccountAction) -> Request:
         """Check permissions and enforce the body rules before FastAPI sees the request."""
-        if action.startswith("admin.account."):
+        if action.startswith("admin.account.") or action == "admin.password.change":
             _authorize_account(request, action)
         if action in _BOUNDED_ACTIONS:
             return await _admit_json(request)

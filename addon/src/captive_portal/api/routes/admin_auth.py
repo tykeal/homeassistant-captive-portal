@@ -15,20 +15,23 @@ from typing import Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session, select
 
 from captive_portal.api.routes.account_boundary import (
     AccountEmail,
     AccountRoute,
     AccountUsername,
+    account_authority,
     account_engine,
     account_security,
+    clear_account_cookies,
 )
 from captive_portal.models.admin_user import AdminUser
 from captive_portal.persistence.database import get_session
 from captive_portal.security.csrf import CSRFProtection, get_csrf_protection
 from captive_portal.services.admin_account_service import bootstrap_account, sign_in
+from captive_portal.services.admin_password_service import rotate_password
 
 router = APIRouter(prefix="/api/admin/auth", tags=["admin-auth"], route_class=AccountRoute)
 
@@ -70,6 +73,15 @@ class LoginResponse(BaseModel):
     username: str
     email: str
     csrf_token: str
+
+
+class PasswordChangeRequest(BaseModel):
+    """Exact current value and one new password; never include target details."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(repr=False)
+    new_password: str = Field(repr=False)
 
 
 class BootstrapRequest(BaseModel):
@@ -129,6 +141,21 @@ async def login(
         email=admin.email,
         csrf_token=csrf_token,
     )
+
+
+@router.post("/password", status_code=204)
+async def change_password(request: Request, data: PasswordChangeRequest) -> Response:
+    """Rotate the authenticated staff member's credential and require fresh sign-in."""
+    await rotate_password(
+        account_engine(request),
+        account_authority(request),
+        account_security(request),
+        data.current_password,
+        data.new_password,
+    )
+    response = Response(status_code=204)
+    clear_account_cookies(request, response)
+    return response
 
 
 @router.post("/logout")
