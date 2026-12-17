@@ -12,10 +12,12 @@ and [validation guide](quickstart.md) for [#232](https://github.com/tykeal/homea
 **How to execute**: Paths are repository-relative; create files named in
 “add” tasks. For each Red task, run the focused pytest target with
 `uv run --locked --project addon pytest -x -q <test-path>` before touching
-its production paths. Record the expected behavioral failure; fixtures,
-import failures and skips do not count as Red. Keep tests and the matching
-Green change in the same logical implementation commit; rerun the tests
-and refactor only with them green. Existing behavior and performance
+its production behavior. For new modules, add only the importable skeleton
+and callable signatures needed to run the test; use inert placeholders, not
+working behavior. Record the expected assertion-level failure before adding
+the behavior; fixture errors, import failures and skips do not count as Red.
+Keep tests and the matching Green change in the same implementation commit;
+rerun the tests and refactor only with them green. Existing behavior and performance
 baselines should pass before changes, not be made to fail artificially.
 Use disposable data, synthetic secrets and real admin-listener tests in
 addition to unit tests. Do not exercise live installations or reproduce
