@@ -5,6 +5,7 @@
 import asyncio
 import secrets
 import string
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
@@ -205,7 +206,12 @@ class VoucherService:
         raise VoucherCollisionError("Unexpected code path")
 
     async def redeem(
-        self, code: str, mac: str, current_time: datetime | None = None
+        self,
+        code: str,
+        mac: str,
+        current_time: datetime | None = None,
+        *,
+        before_write: Callable[[], Awaitable[None]] | None = None,
     ) -> AccessGrant:
         """Redeem voucher for network access grant.
 
@@ -213,6 +219,7 @@ class VoucherService:
             code: Voucher code (A-Z0-9)
             mac: Device MAC address
             current_time: Optional current time (defaults to now UTC)
+            before_write: Optional captive admission check before redemption.
 
         Returns:
             Created access grant
@@ -237,19 +244,9 @@ class VoucherService:
             self.voucher_repo.commit()
             raise VoucherRedemptionError(f"Voucher '{code}' expired at {voucher.expires_utc}")
 
-        # Check for duplicate redemption (same voucher + MAC)
-        existing_grants = self.grant_repo.find_pending_or_active_by_mac(mac)
-        for grant in existing_grants:
-            if grant.voucher_code == code:
-                raise VoucherRedemptionError("Your device is already authorized with this code.")
-
-        # Enforce multi-device limit
-        active_count = self.grant_repo.count_active_by_voucher_code(code)
-        if active_count >= voucher.max_devices:
-            raise VoucherDeviceLimitError(
-                f"Voucher '{code}' has reached its maximum of {voucher.max_devices} device(s)"
-            )
-
+        self._check_voucher_capacity(voucher, mac)
+        if before_write is not None:
+            await before_write()
         # Set activation time on first use (starts the expiry timer).
         # Guard with status check so legacy rows (redeemed_count > 0
         # but activated_utc NULL) don't get their timer restarted.
@@ -280,6 +277,17 @@ class VoucherService:
         self.voucher_repo.commit()  # Commits both voucher update and grant insert
 
         return grant
+
+    def _check_voucher_capacity(self, voucher: Voucher, mac: str) -> None:
+        """Check duplicate redemptions and the voucher's existing device limit."""
+        for grant in self.grant_repo.find_pending_or_active_by_mac(mac):
+            if grant.voucher_code == voucher.code:
+                raise VoucherRedemptionError("Your device is already authorized with this code.")
+        active_count = self.grant_repo.count_active_by_voucher_code(voucher.code)
+        if active_count >= voucher.max_devices:
+            raise VoucherDeviceLimitError(
+                f"Voucher '{voucher.code}' has reached its maximum of {voucher.max_devices} device(s)"
+            )
 
     async def revoke(self, code: str, current_time: datetime | None = None) -> Voucher:
         """Revoke a voucher (idempotent for already-revoked).

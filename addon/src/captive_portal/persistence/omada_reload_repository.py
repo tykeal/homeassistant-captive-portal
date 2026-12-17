@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.engine import Engine
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.omada_guest_status import OmadaGuestStatus
@@ -47,6 +47,21 @@ def read_settings(engine: Engine) -> tuple[OmadaConfig, OmadaGuestStatus | None]
         config = session.get(OmadaConfig, 1)
         report = session.get(OmadaGuestStatus, 1)
         return config if config is not None else OmadaConfig(), report
+
+
+def read_settings_metadata(engine: Engine) -> tuple[OmadaConfig, OmadaGuestStatus | None]:
+    """Read admission metadata without loading any encrypted configuration fields."""
+    statement = select(OmadaConfig.settings_revision, OmadaConfig.accepted_utc).where(
+        OmadaConfig.id == 1
+    )
+    with Session(engine) as session:
+        session.connection().exec_driver_sql("BEGIN")
+        row = session.exec(statement).first()
+        report = session.get(OmadaGuestStatus, 1)
+        config = OmadaConfig()
+        if row is not None:
+            config.settings_revision, config.accepted_utc = row
+        return config, report
 
 
 def publish_guest_status(

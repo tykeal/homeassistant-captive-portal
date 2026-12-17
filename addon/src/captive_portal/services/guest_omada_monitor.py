@@ -1,0 +1,239 @@
+# SPDX-FileCopyrightText: 2026 Andrew Grimberg <tykeal@bardicgrove.org>
+# SPDX-License-Identifier: Apache-2.0
+"""Listener-local checked runtime, synchronized through saved SQLite revisions."""
+
+import asyncio
+import logging
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from functools import partial
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.datastructures import State
+
+from captive_portal.config.omada_config import build_checked_omada_config
+from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
+from captive_portal.models.omada_config import OmadaConfig
+from captive_portal.models.omada_guest_status import OmadaGuestStatus
+from captive_portal.persistence.omada_reload_repository import (
+    FRESHNESS,
+    guest_display_state,
+    publish_guest_status,
+    read_settings,
+    read_settings_metadata,
+)
+
+logger = logging.getLogger("captive_portal.omada.checked")
+
+
+@dataclass(frozen=True)
+class CheckedRuntime:
+    """Request-local evidence for the effective backend and checked revision."""
+
+    revision: int
+    generation: str
+    runtime: OmadaRuntimeConfig
+    expires_monotonic: float
+
+
+class GuestOmadaMonitor:
+    """Refresh checked evidence independently of administrative controller state."""
+
+    def __init__(
+        self,
+        engine: Engine,
+        *,
+        publish: bool,
+        check: Callable[[OmadaConfig], Awaitable[OmadaRuntimeConfig | None]] | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Bind one app's database, optional guest publication, and supported checker."""
+        self.engine = engine
+        self.publish = publish
+        self._check = check or build_checked_omada_config
+        self._monotonic = monotonic
+        self._next_check = 0.0
+        self._stopping = False
+        self._pending_db: set[asyncio.Future[Any]] = set()
+        self.snapshot: CheckedRuntime | None = None
+
+    async def _db[**P, T](self, call: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+        """Bound the caller's wait without cancelling or losing the SQLite operation."""
+        if self._stopping:
+            raise TimeoutError("Omada monitor is stopping")
+        future = asyncio.get_running_loop().run_in_executor(None, partial(call, *args, **kwargs))
+        self._pending_db.add(future)
+        future.add_done_callback(self._db_finished)
+        done, _ = await asyncio.wait((future,), timeout=2)
+        if not done:
+            raise TimeoutError("Omada settings operation timed out")
+        return future.result()
+
+    def _db_finished(self, future: asyncio.Future[Any]) -> None:
+        """Retire completed operations and retrieve errors from abandoned waits."""
+        self._pending_db.discard(future)
+        if not future.cancelled():
+            future.exception()
+
+    def begin_shutdown(self) -> None:
+        """Reject scheduling and admission before cancelling network and polling work."""
+        self._stopping = True
+        self.snapshot = None
+
+    async def drain_database(self) -> None:
+        """Wait for submitted SQLite operations to release their connections."""
+        await asyncio.gather(*self._pending_db, return_exceptions=True)
+
+    async def run(self) -> None:
+        """Poll independently of guest traffic until the owning lifespan cancels."""
+        while not self._stopping:
+            await self.poll()
+            remaining = self._next_check - self._monotonic()
+            await asyncio.sleep(max(0, min(2, remaining)))
+
+    async def poll(self) -> None:
+        """Check the latest revision and install only a report that survives cutover."""
+        try:
+            config, prior = await self._db(read_settings, self.engine)
+            current = self.snapshot
+            start = self._monotonic()
+            if self._same_revision(current, config.settings_revision, start):
+                if start < self._next_check:
+                    return
+            else:
+                self.snapshot = None
+            await self._refresh(config, prior)
+        except (SQLAlchemyError, TimeoutError, ValueError):
+            self.snapshot = None
+            self._next_check = self._monotonic() + 2
+            logger.warning("Could not refresh checked Omada settings")
+
+    async def _refresh(self, config: OmadaConfig, prior: OmadaGuestStatus | None) -> None:
+        """Publish matching guest evidence or check the local ingress revision."""
+        runtime = await self._check(config) if config.intent == "enabled" else None
+        checked = self._monotonic()
+        self._next_check = checked + 2
+        observed_utc = datetime.now(UTC)
+        state = self._check_state(config, runtime)
+        previous = self.snapshot
+        token = self._generation(previous, runtime, config.settings_revision, checked)
+        if state != "applied" or previous is None or token != previous.generation:
+            self.snapshot = None
+
+        report = OmadaGuestStatus(
+            settings_revision=config.settings_revision,
+            runtime_generation=token,
+            state=state,
+            last_checked_utc=observed_utc if runtime is not None else None,
+        )
+        if not await self._still_current(report, prior):
+            return
+        if runtime is not None:
+            pinned = (
+                previous.runtime
+                if previous is not None and token == previous.generation
+                else runtime
+            )
+            self.snapshot = CheckedRuntime(
+                config.settings_revision, token, pinned, checked + FRESHNESS.total_seconds()
+            )
+
+    async def _still_current(
+        self, report: OmadaGuestStatus, prior: OmadaGuestStatus | None
+    ) -> bool:
+        """Fence publication or local installation against the committed settings."""
+        if self.publish:
+            return await self._db(
+                publish_guest_status,
+                self.engine,
+                report,
+                expected_token=prior.runtime_generation if prior is not None else None,
+            )
+        config, _ = await self._db(read_settings, self.engine)
+        return config.settings_revision == report.settings_revision
+
+    async def admit(self) -> CheckedRuntime | None:
+        """Pin a fresh checked runtime matching independent committed evidence."""
+        try:
+            config, report = await self._db(read_settings_metadata, self.engine)
+        except (SQLAlchemyError, TimeoutError, ValueError):
+            self.snapshot = None
+            return None
+        current = self.snapshot
+        if current is None or not self._same_revision(
+            current, config.settings_revision, self._monotonic()
+        ):
+            return None
+        if self.publish and (
+            report is None
+            or report.runtime_generation != current.generation
+            or guest_display_state(config, report, datetime.now(UTC))
+            not in {"applied", "confirmed"}
+        ):
+            return None
+        return current
+
+    @staticmethod
+    def _same_revision(snapshot: CheckedRuntime | None, revision: int, now: float) -> bool:
+        """Require both current revision and unexpired monotonic evidence."""
+        return (
+            snapshot is not None
+            and snapshot.revision == revision
+            and now < snapshot.expires_monotonic
+        )
+
+    @staticmethod
+    def _check_state(config: OmadaConfig, runtime: OmadaRuntimeConfig | None) -> str:
+        """Translate the non-authorizing check into a private state."""
+        if config.intent == "unset":
+            return "not_configured"
+        if config.intent == "disabled":
+            return "disabled"
+        return "applied" if runtime is not None else "unavailable"
+
+    def _generation(
+        self,
+        previous: CheckedRuntime | None,
+        runtime: OmadaRuntimeConfig | None,
+        revision: int,
+        now: float,
+    ) -> str:
+        """Keep a healthy generation only if a fresh check uses the same backend."""
+        if (
+            previous is not None
+            and runtime is not None
+            and self._same_revision(previous, revision, now)
+        ):
+            old = previous.runtime
+            if (
+                old.selected_backend == runtime.selected_backend
+                and old.controller_id == runtime.controller_id
+            ):
+                return previous.generation
+        return uuid4().hex
+
+
+@asynccontextmanager
+async def supervise_captive_omada(
+    app_state: State, engine: Engine, *, publish: bool
+) -> AsyncIterator[None]:
+    """Start the app-local checker and stop it before its engine is disposed."""
+    monitor = GuestOmadaMonitor(engine, publish=publish)
+    app_state.captive_omada = monitor
+    task = asyncio.create_task(monitor.run())
+    try:
+        yield
+    finally:
+        monitor.begin_shutdown()
+        task.cancel()
+        try:
+            with suppress(asyncio.CancelledError):
+                await task
+        finally:
+            await monitor.drain_database()

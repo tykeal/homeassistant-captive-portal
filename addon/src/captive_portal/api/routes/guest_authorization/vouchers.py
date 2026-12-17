@@ -90,6 +90,7 @@ async def authorize_voucher(
         grant = await voucher_service.redeem(
             code=validation_result.normalized_code,
             mac=decision_context.mac_address,
+            before_write=decision_context.before_write,
         )
     except VoucherDeviceLimitError:
         await decision_context.audit_service.log(

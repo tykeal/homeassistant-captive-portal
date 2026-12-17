@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import cast
 
@@ -14,11 +14,13 @@ from fastapi.responses import RedirectResponse
 from sqlmodel import Session
 
 from captive_portal.controllers.tp_omada.adapter_protocol import OmadaControllerAdapter
+from captive_portal.controllers.tp_omada.dependencies import build_omada_adapter
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.models.portal_config import PortalConfig
 from captive_portal.security.hmac_csrf import HMACCSRFProtection
 from captive_portal.security.rate_limiter import RateLimiter
 from captive_portal.services.audit_service import AuditService
+from captive_portal.services.guest_omada_monitor import GuestOmadaMonitor
 from captive_portal.services.redirect_validator import RedirectValidator
 from captive_portal.services.unified_code_service import CodeType, UnifiedCodeService
 
@@ -211,12 +213,14 @@ async def _dispatch_authorization_decision(
     validation_result = flow_context.validation_result
     if validation_result is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid code type")
+    monitor: GuestOmadaMonitor | None = getattr(request.app.state, "captive_omada", None)
     decision_context = GuestDecisionContext(
         request=request,
         audit_service=dependencies.audit_service,
         client_ip=flow_context.client_ip,
         mac_address=cast(str, flow_context.mac_address),
         vid=omada_params.vid,
+        before_write=_admission_check(monitor, dependencies) if monitor is not None else None,
     )
     if validation_result.code_type == CodeType.VOUCHER:
         return await authorize_voucher(
@@ -231,6 +235,24 @@ async def _dispatch_authorization_decision(
             decision_context=decision_context,
         )
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid code type")
+
+
+def _admission_check(
+    monitor: GuestOmadaMonitor, dependencies: GuestAuthorizationDependencies
+) -> Callable[[], Awaitable[None]]:
+    """Replace any eagerly resolved adapter with the checked request-local runtime."""
+
+    async def admit() -> None:
+        """Check committed evidence immediately before the decision can write."""
+        snapshot = await monitor.admit()
+        if snapshot is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Wi-Fi is not ready. Try again shortly or contact your host.",
+            )
+        dependencies.omada_adapter = build_omada_adapter(snapshot.runtime)
+
+    return admit
 
 
 async def _finalize_controller_authorization(

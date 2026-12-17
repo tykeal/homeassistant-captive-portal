@@ -10,6 +10,8 @@ as the existing portal-settings page.
 from __future__ import annotations
 
 import logging
+from asyncio import to_thread
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, cast
 from urllib.parse import quote_plus
@@ -44,6 +46,7 @@ from captive_portal.api.routes.omada_settings_helpers import (
 from captive_portal.models.admin_user import AdminUser
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.persistence.database import get_session
+from captive_portal.persistence.omada_reload_repository import save_settings
 from captive_portal.security.credential_encryption import (
     encrypt_credential,
 )
@@ -101,8 +104,8 @@ def _get_current_admin(request: Request, db: Session = Depends(get_session)) -> 
     return admin
 
 
-def _get_or_create_omada_config(session: Session) -> OmadaConfig:
-    """Load OmadaConfig singleton or create default.
+def _read_omada_config(session: Session) -> OmadaConfig:
+    """Load the OmadaConfig singleton or return unpersisted defaults.
 
     Args:
         session: Database session.
@@ -110,13 +113,59 @@ def _get_or_create_omada_config(session: Session) -> OmadaConfig:
     Returns:
         OmadaConfig record (id=1).
     """
-    stmt: Any = select(OmadaConfig).where(OmadaConfig.id == 1)
-    config: OmadaConfig | None = session.exec(stmt).first()
-    if not config:
-        config = OmadaConfig(id=1)
-        session.add(config)
-        session.commit()
-        session.refresh(config)
+    return session.get(OmadaConfig, 1) or OmadaConfig()
+
+
+class _InvalidSettingsForm(ValueError):
+    """An invalid form submission that must not advance the revision."""
+
+
+def _effective_intent(config: OmadaConfig, form: OmadaFormData) -> str:
+    """Preserve saved intent when omitted; infer initial setup from connection input."""
+    if form.intent in {"enabled", "disabled"}:
+        return form.intent
+    if form.intent != "unset":
+        raise _InvalidSettingsForm("Choose Enable or Disable for Omada.")
+    if config.intent != "unset":
+        return config.intent
+    if any((form.controller_url, form.username, form.client_id, form.controller_id)):
+        return "enabled"
+    if form.openapi_mode != "auto" or form.site_name != "Default":
+        return "enabled"
+    return "unset"
+
+
+def _apply_settings_form(config: OmadaConfig, form: OmadaFormData) -> bool:
+    """Validate against the locked settings row and apply submitted changes."""
+    form = replace(
+        form,
+        intent=_effective_intent(config, form),
+        client_secret_exists=bool(config.encrypted_client_secret.strip()),
+    )
+    error = _validate_omada_form(form)
+    if error:
+        raise _InvalidSettingsForm(error)
+
+    config.intent = form.intent
+    config.controller_url = form.controller_url
+    config.username = form.username
+    config.site_name = form.site_name
+    config.controller_id = form.controller_id
+    config.verify_ssl = form.verify_ssl
+    config.client_id = form.client_id
+    config.openapi_mode = form.openapi_mode
+    if form.password_changed == "true" and form.password:
+        config.encrypted_password = encrypt_credential(form.password)
+    if form.client_secret:
+        config.encrypted_client_secret = encrypt_credential(form.client_secret)
+    return True
+
+
+def _save_form(session: Session, form: OmadaFormData) -> OmadaConfig:
+    """End the authentication read and save settings in a short fresh transaction."""
+    session.rollback()
+    config = save_settings(session, lambda config: _apply_settings_form(config, form))
+    assert config is not None
     return config
 
 
@@ -165,7 +214,7 @@ async def get_omada_settings(
         HTML response with Omada settings template.
     """
     csrf_token = csrf.generate_token()
-    config = _get_or_create_omada_config(session)
+    config = _read_omada_config(session)
 
     response = templates.TemplateResponse(
         request=request,
@@ -201,6 +250,7 @@ async def update_omada_settings(
     site_name: Annotated[str, Form()] = "Default",
     controller_id: Annotated[str, Form()] = "",
     verify_ssl: Annotated[str | None, Form()] = None,
+    intent: Annotated[str, Form()] = "unset",
 ) -> RedirectResponse:
     """Save Omada controller settings and trigger reconnection.
 
@@ -221,6 +271,7 @@ async def update_omada_settings(
         site_name: Omada site name.
         controller_id: Omada controller ID (hex).
         verify_ssl: SSL verification checkbox.
+        intent: Explicit enable/disable instruction, or omitted to preserve it.
 
     Returns:
         Redirect to settings page with success/error message.
@@ -239,88 +290,58 @@ async def update_omada_settings(
     except HTTPException:
         return _settings_error_redirect(root, "Invalid CSRF token")
 
-    # Strip inputs
-    controller_url = controller_url.strip()
-    username = username.strip()
-    client_id = client_id.strip()
-    openapi_mode = openapi_mode.strip().lower() or "auto"
-    site_name = site_name.strip() or "Default"
-    controller_id = controller_id.strip()
-
-    existing_stmt: Any = select(OmadaConfig).where(OmadaConfig.id == 1)
-    existing_config: OmadaConfig | None = session.exec(existing_stmt).first()
-    error = _validate_omada_form(
-        OmadaFormData(
-            controller_url=controller_url,
-            username=username,
-            client_id=client_id,
-            controller_id=controller_id,
-            password=password,
-            password_changed=password_changed,
-            openapi_mode=openapi_mode,
-            client_secret=client_secret,
-            client_secret_changed=client_secret_changed,
-            client_secret_exists=bool(
-                existing_config and existing_config.encrypted_client_secret.strip()
-            ),
-        )
+    admin_id = current_user.id
+    form = OmadaFormData(
+        controller_url=controller_url.strip(),
+        username=username.strip(),
+        client_id=client_id.strip(),
+        controller_id=controller_id.strip(),
+        password=password,
+        password_changed=password_changed,
+        openapi_mode=openapi_mode.strip().lower() or "auto",
+        client_secret=client_secret,
+        client_secret_changed=client_secret_changed,
+        intent=intent.strip().lower(),
+        site_name=site_name.strip() or "Default",
+        verify_ssl=verify_ssl == "true",
     )
-    if error:
-        return _settings_error_redirect(root, error)
-
-    config = existing_config or _get_or_create_omada_config(session)
-
-    config.controller_url = controller_url
-    config.username = username
-    config.site_name = site_name
-    config.controller_id = controller_id
-    config.verify_ssl = verify_ssl == "true"
-    config.client_id = client_id
-    config.openapi_mode = openapi_mode
-
-    if password_changed == "true" and password:
-        config.encrypted_password = encrypt_credential(password)
-    # If password_changed is false, preserve existing encrypted_password
-    if client_secret:
-        config.encrypted_client_secret = encrypt_credential(client_secret)
-
-    session.add(config)
-    session.commit()
+    try:
+        config = await to_thread(_save_form, session, form)
+    except _InvalidSettingsForm as exc:
+        return _settings_error_redirect(root, str(exc))
 
     # Rebuild app.state.omada_config and test connection
     error_msg = None
-    if config.omada_configured or config.openapi_configured:
+    if config.intent == "enabled" and (config.omada_configured or config.openapi_configured):
         error_msg = await _rebuild_runtime_after_save(config, request.app.state)
     else:
         _set_runtime_omada_config(request.app.state, None)
 
     audit_service = AuditService(session)
     await audit_service.log_admin_action(
-        admin_id=current_user.id,
+        admin_id=admin_id,
         action="omada_config.update",
         target_type="omada_config",
         target_id="1",
         metadata={
-            "controller_url": controller_url,
-            "username": username,
+            "controller_url": config.controller_url,
+            "username": config.username,
             "password_changed": password_changed == "true",
-            "client_id_set": bool(client_id),
+            "client_id_set": bool(config.client_id),
             # aislop-ignore-next-line ai-slop/hardcoded-id -- audit metadata key
             "client_secret_changed": _client_secret_changed_for_audit(
                 client_secret,
                 client_secret_changed,
             ),
-            "openapi_mode": openapi_mode,
-            "site_name": site_name,
-            "controller_id": controller_id or "auto-discover",
+            "openapi_mode": config.openapi_mode,
+            "site_name": config.site_name,
+            "controller_id": config.controller_id or "auto-discover",
             "verify_ssl": config.verify_ssl,
+            "intent": config.intent,
         },
     )
 
+    location = "/admin/omada-settings/?success=Omada+controller+settings+saved+successfully"
     if error_msg:
-        return _settings_error_redirect(root, error_msg)
-
-    return safe_admin_redirect(
-        root,
-        "/admin/omada-settings/?success=Omada+controller+settings+saved+successfully",
-    )
+        location += f"&error={quote_plus(error_msg)}"
+    return safe_admin_redirect(root, location)

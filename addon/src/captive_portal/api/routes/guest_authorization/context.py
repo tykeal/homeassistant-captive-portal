@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -151,6 +152,7 @@ class GuestDecisionContext:
         client_ip: Resolved trusted-proxy-aware client IP address.
         mac_address: Validated and normalized MAC address.
         vid: Submitted VLAN identifier, if any.
+        before_write: Captive admission check for an otherwise eligible submission.
     """
 
     request: Request
@@ -158,6 +160,7 @@ class GuestDecisionContext:
     client_ip: str
     mac_address: str
     vid: str | None
+    before_write: Callable[[], Awaitable[None]] | None = None
 
 
 @dataclass(slots=True)

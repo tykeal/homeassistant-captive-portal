@@ -9,8 +9,10 @@ place.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+from contextlib import nullcontext
 
 from cryptography.fernet import InvalidToken
 
@@ -18,6 +20,7 @@ from captive_portal.controllers.tp_omada.adapter_factory import (
     OmadaBackendSelectionError,
     OmadaRuntimeConfig,
     OmadaSelectionInput,
+    select_checked_omada_backend,
     select_omada_backend,
 )
 from captive_portal.models.omada_config import OmadaConfig
@@ -60,6 +63,40 @@ async def build_omada_config(
     Returns:
         Omada runtime config or ``None`` if not configured.
     """
+    selection_input = await _prepare_omada_selection(config, logger, checked=False)
+    if selection_input is None:
+        return None
+    try:
+        runtime = await select_omada_backend(selection_input, logger)
+    except OmadaBackendSelectionError as exc:
+        logger.error("Omada backend selection failed: %s", exc)
+        return None
+    logger.info(
+        "Omada backend selected: %s (%s)",
+        runtime.selected_backend,
+        runtime.selection_reason,
+    )
+    return runtime
+
+
+async def build_checked_omada_config(config: OmadaConfig) -> OmadaRuntimeConfig | None:
+    """Build fresh guest-side runtime evidence with bounded supported checks."""
+    logger = logging.getLogger("captive_portal.omada.checked")
+    selection_input = await _prepare_omada_selection(config, logger, checked=True)
+    if selection_input is None:
+        return None
+    try:
+        return await select_checked_omada_backend(selection_input)
+    except OmadaBackendSelectionError:
+        return None
+
+
+async def _prepare_omada_selection(
+    config: OmadaConfig, logger: logging.Logger, *, checked: bool
+) -> OmadaSelectionInput | None:
+    """Normalize settings and resolve the controller ID for either selector."""
+    if config.intent == "disabled":
+        return None
     if not config.omada_configured and not config.openapi_configured:
         return None
 
@@ -71,8 +108,8 @@ async def build_omada_config(
     controller_url = config.controller_url.strip()
     try:
         base_url = validate_controller_base_url(controller_url)
-    except OmadaClientError as exc:
-        logger.error("Omada controller URL failed validation: %s", exc)
+    except OmadaClientError:
+        logger.error("Omada controller URL failed validation")
         return None
     username = config.username.strip()
     mode = config.openapi_mode.strip().lower()
@@ -98,35 +135,26 @@ async def build_omada_config(
         )
 
         try:
-            controller_id = await discover_controller_id(
-                base_url=base_url,
-                verify_ssl=verify_ssl,
-            )
-            logger.info(
-                "Auto-discovered Omada controller ID: %s",
-                controller_id,
-            )
-        except OmadaClientError as exc:
+            async with asyncio.timeout(2) if checked else nullcontext():
+                controller_id = await discover_controller_id(
+                    base_url=base_url,
+                    verify_ssl=verify_ssl,
+                )
+            logger.info("Auto-discovered Omada controller ID")
+        except (OmadaClientError, TimeoutError):
             logger.error(
-                "Failed to auto-discover Omada controller ID "
-                "from %s — set omada_controller_id explicitly "
-                "or check connectivity: %s",
-                base_url,
-                exc,
+                "Failed to auto-discover Omada controller ID; "
+                "set it explicitly or check connectivity"
             )
             return None
 
     try:
         controller_id = _validate_controller_id(controller_id)
-    except ValueError as exc:
-        logger.error(
-            "Omada controller ID failed validation: %r: %s",
-            controller_id,
-            exc,
-        )
+    except ValueError:
+        logger.error("Omada controller ID failed validation")
         return None
 
-    selection_input = OmadaSelectionInput(
+    return OmadaSelectionInput(
         base_url=base_url,
         controller_id=controller_id,
         site_name=site_name,
@@ -137,17 +165,6 @@ async def build_omada_config(
         client_id=config.client_id.strip(),
         client_secret=client_secret or "",
     )
-    try:
-        runtime = await select_omada_backend(selection_input, logger)
-    except OmadaBackendSelectionError as exc:
-        logger.error("Omada backend selection failed: %s", exc)
-        return None
-    logger.info(
-        "Omada backend selected: %s (%s)",
-        runtime.selected_backend,
-        runtime.selection_reason,
-    )
-    return runtime
 
 
 def _decrypt_optional(
@@ -169,8 +186,8 @@ def _decrypt_optional(
         return ""
     try:
         return decrypt_credential(ciphertext)
-    except (InvalidToken, ValueError, OSError) as exc:
-        logger.error("Failed to decrypt %s: %s", label, exc)
+    except (InvalidToken, ValueError, OSError):
+        logger.error("Failed to decrypt %s", label)
         return None
 
 

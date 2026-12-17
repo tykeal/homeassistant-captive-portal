@@ -48,6 +48,9 @@ class OmadaFormData:
     client_secret: str
     client_secret_changed: str
     client_secret_exists: bool = False
+    intent: str = "unset"
+    site_name: str = "Default"
+    verify_ssl: bool = True
 
 
 async def test_omada_connection(app_state: Any) -> str | None:
@@ -206,6 +209,12 @@ def _validate_omada_form_data(form: OmadaFormData) -> str | None:
     if form.openapi_mode not in {"auto", "openapi", "legacy"}:
         return "Backend mode must be auto, openapi, or legacy"
 
+    if form.controller_id and not _CONTROLLER_ID_PATTERN.match(form.controller_id):
+        return "Controller ID must be a hex string (12-64 characters)"
+
+    if form.intent == "disabled":
+        return None
+
     openapi_secret_available = bool(form.client_id) and bool(
         form.client_secret or form.client_secret_exists
     )
@@ -215,9 +224,6 @@ def _validate_omada_form_data(form: OmadaFormData) -> str | None:
 
     if form.controller_url and legacy_required and not form.username:
         return "Username is required when controller URL is set"
-
-    if form.controller_id and not _CONTROLLER_ID_PATTERN.match(form.controller_id):
-        return "Controller ID must be a hex string (12-64 characters)"
 
     if (
         form.controller_url

@@ -317,6 +317,8 @@ async def authorize_booking(
             mac_address=decision_context.mac_address,
             normalized_code=validation_result.normalized_code,
         )
+        if decision_context.before_write is not None:
+            await decision_context.before_write()
         grant = _create_booking_grant(
             session=session,
             grant_input=_booking_grant_input(

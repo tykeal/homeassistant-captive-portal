@@ -136,6 +136,13 @@ class OmadaLegacyClient:
             await self._client.aclose()
             self._client = None
 
+    async def check_hotspot_login(self) -> None:
+        """Check hotspot authentication and close the connection on any outcome."""
+        try:
+            await self.__aenter__()
+        finally:
+            await self.__aexit__()
+
     async def _authenticate(self) -> None:
         """Authenticate with Omada controller and obtain CSRF token.
 

@@ -173,7 +173,7 @@ class _VoucherServiceFactory:
         """Accept the route helper's session argument."""
         self.voucher_repo = _FakeVoucherRepo(self.voucher)
 
-    async def redeem(self, code: str, mac: str) -> AccessGrant:
+    async def redeem(self, code: str, mac: str, **_options: object) -> AccessGrant:
         """Return or raise the configured voucher redemption outcome."""
         if self.error is not None:
             raise self.error

@@ -31,6 +31,7 @@ from captive_portal.persistence.repositories import RentalControlEventRepository
 from captive_portal.security.session_middleware import (
     SessionMiddleware,
 )
+from captive_portal.services.guest_omada_monitor import supervise_captive_omada
 from captive_portal.web.middleware.security_headers import SecurityHeadersMiddleware
 
 logger = logging.getLogger("captive_portal")
@@ -178,7 +179,8 @@ def _make_lifespan(
         app.state.poller_session = poller_session
         logger.info("HA poller started for Rental Control event sync")
 
-        yield
+        async with supervise_captive_omada(app.state, engine, publish=False):
+            yield
 
         await app.state.grant_expiry_service.stop()
         app.state.grant_expiry_task.cancel()

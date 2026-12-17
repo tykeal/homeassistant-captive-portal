@@ -22,7 +22,6 @@ from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConf
 from captive_portal.guest_debug import DebugLoggingMiddleware
 from captive_portal.guest_errors import register_guest_exception_handlers
 from captive_portal.guest_routes import mount_guest_static
-from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.portal_config import PortalConfig
 from captive_portal.services.config_migration import MigrationResult
 
@@ -268,11 +267,8 @@ async def test_guest_lifespan_disposes_engine_on_init_failure(
 
 
 @pytest.mark.asyncio
-async def test_guest_lifespan_loads_configured_omada(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Guest lifespan stores and logs configured Omada runtime settings."""
+async def test_guest_lifespan_starts_checked_omada(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Guest lifespan starts a private checker instead of building an unchecked runtime."""
     guest_module = importlib.import_module("captive_portal.guest_app")
 
     class _Result:
@@ -287,25 +283,13 @@ async def test_guest_lifespan_loads_configured_omada(
             return self.value
 
     class _FakeSession:
-        """Session double returning Omada then Portal config rows."""
-
-        calls = 0
+        """Session double returning portal settings."""
 
         def __init__(self, _engine: object) -> None:
             """Accept an engine argument."""
 
         def exec(self, _statement: object) -> _Result:
-            """Return Omada config for first query and portal config for second."""
-            type(self).calls += 1
-            if type(self).calls == 1:
-                return _Result(
-                    OmadaConfig(
-                        id=1,
-                        controller_url="https://omada.example",
-                        username="operator",
-                        encrypted_password="ciphertext",
-                    ),
-                )
+            """Return the portal configuration."""
             return _Result(PortalConfig(id=1, guest_external_url="https://guest.example"))
 
         def close(self) -> None:
@@ -319,18 +303,12 @@ async def test_guest_lifespan_loads_configured_omada(
     monkeypatch.setattr(guest_module, "dispose_engine", lambda _engine: None)
     monkeypatch.setattr(guest_module, "_run_config_migration", no_migration)
     monkeypatch.setattr("sqlmodel.Session", _FakeSession)
-    monkeypatch.setattr(
-        "captive_portal.config.omada_config.build_omada_config",
-        AsyncMock(return_value={"runtime": "omada"}),
-    )
     app = FastAPI()
 
-    with caplog.at_level(logging.INFO, logger="captive_portal.guest"):
-        async with guest_module._make_guest_lifespan(AppSettings(db_path=":memory:"))(app):
-            assert app.state.omada_config == {"runtime": "omada"}
-            assert app.state.guest_external_url == "https://guest.example"
-
-    assert "Omada controller configured" in caplog.text
+    async with guest_module._make_guest_lifespan(AppSettings(db_path=":memory:"))(app):
+        assert app.state.omada_config is None
+        assert app.state.captive_omada.publish
+        assert app.state.guest_external_url == "https://guest.example"
 
 
 @contextmanager

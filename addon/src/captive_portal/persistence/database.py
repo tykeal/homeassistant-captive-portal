@@ -6,10 +6,12 @@ import logging
 from collections.abc import Generator
 from datetime import UTC, datetime
 from typing import Any, cast
+from uuid import uuid4
 
 from fastapi import Request
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.pool import QueuePool
 from sqlmodel import Session, SQLModel, create_engine
 
 # Import all models to ensure they're registered with SQLModel metadata
@@ -64,7 +66,14 @@ def create_db_engine(database_url: str, echo: bool = False) -> Engine:
 
 def create_listener_engine(database_url: str, echo: bool = False) -> Engine:
     """Create a listener-owned SQLite engine usable by request worker threads."""
-    return create_engine(database_url, echo=echo, connect_args={"check_same_thread": False})
+    connect_args = {"check_same_thread": False}
+    if database_url in {"sqlite://", "sqlite:///:memory:"}:
+        # A private named database is shared by this engine's worker connections.
+        database_url = f"sqlite:///file:{uuid4().hex}?mode=memory&cache=shared&uri=true"
+        return create_engine(
+            database_url, echo=echo, poolclass=QueuePool, connect_args=connect_args
+        )
+    return create_engine(database_url, echo=echo, connect_args=connect_args)
 
 
 def init_db(engine: Engine, drop_existing: bool = False) -> None:

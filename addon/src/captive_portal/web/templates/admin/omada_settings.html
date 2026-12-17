@@ -65,6 +65,18 @@ SPDX-License-Identifier: Apache-2.0
                     <p class="form-help">Configure the TP-Link Omada controller connection</p>
 
                     <div class="form-group">
+                        <label for="intent">Omada guest authorization:</label>
+                        <select id="intent" name="intent">
+                            {% if config.intent == "unset" %}
+                            <option value="unset" selected>Not configured</option>
+                            {% endif %}
+                            <option value="enabled" {% if config.intent == "enabled" %}selected{% endif %}>Enable</option>
+                            <option value="disabled" {% if config.intent == "disabled" %}selected{% endif %}>Disable</option>
+                        </select>
+                        <span class="help-text">Disabling Omada does not delete saved credentials.</span>
+                    </div>
+
+                    <div class="form-group">
                         <label for="controller_url">Controller URL:</label>
                         <input
                             type="url"
