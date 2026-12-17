@@ -19,8 +19,10 @@ from captive_portal.models.access_grant import AccessGrant
 from captive_portal.models.admin_session import AdminSession
 from captive_portal.models.admin_user import AdminUser
 from captive_portal.models.audit_log import AuditLog
+from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
 from captive_portal.models.ha_integration_config import HAIntegrationConfig
 from captive_portal.models.omada_config import OmadaConfig
+from captive_portal.models.omada_expiry_settings import OmadaExpirySettings
 from captive_portal.models.rental_control_event import RentalControlEvent
 from captive_portal.models.voucher import Voucher
 from captive_portal.persistence.schema_migrations import (
@@ -28,14 +30,17 @@ from captive_portal.persistence.schema_migrations import (
     migrate_omada_reload_fields,
     migration_connection,
 )
+from captive_portal.persistence.sqlite_journal import configure_listener_journal
 
 __all__ = [
     "AccessGrant",
     "AdminSession",
     "AdminUser",
     "AuditLog",
+    "CaptiveRevokeJob",
     "HAIntegrationConfig",
     "OmadaConfig",
+    "OmadaExpirySettings",
     "RentalControlEvent",
     "Voucher",
     "create_db_engine",
@@ -73,7 +78,8 @@ def create_listener_engine(database_url: str, echo: bool = False) -> Engine:
         return create_engine(
             database_url, echo=echo, poolclass=QueuePool, connect_args=connect_args
         )
-    return create_engine(database_url, echo=echo, connect_args=connect_args)
+    engine = create_engine(database_url, echo=echo, connect_args=connect_args)
+    return configure_listener_journal(engine)
 
 
 def init_db(engine: Engine, drop_existing: bool = False) -> None:

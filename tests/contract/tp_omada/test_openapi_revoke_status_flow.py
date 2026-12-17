@@ -9,11 +9,14 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
+from captive_portal.controllers.tp_omada.base_client import OmadaClientError
 from captive_portal.controllers.tp_omada.openapi_adapter import OmadaOpenApiAdapter
 from captive_portal.controllers.tp_omada.openapi_client import OpenApiClient
 
 
-def _adapter(requests: list[httpx.Request]) -> OmadaOpenApiAdapter:
+def _adapter(
+    requests: list[httpx.Request], *, reply: dict[str, object] | None = None
+) -> OmadaOpenApiAdapter:
     """Build an adapter with mocked token, site, revoke, and status responses."""
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -40,7 +43,7 @@ def _adapter(requests: list[httpx.Request]) -> OmadaOpenApiAdapter:
                     "result": {"data": [{"mac": "AA-BB-CC-DD-EE-FF", "valid": True, "end": 0}]},
                 },
             )
-        return httpx.Response(200, json={"errorCode": 0})
+        return httpx.Response(200, json={"errorCode": 0} if reply is None else reply)
 
     return OmadaOpenApiAdapter(
         client=OpenApiClient(
@@ -63,6 +66,33 @@ async def test_openapi_revoke_posts_unauth_without_body() -> None:
     unauth_request = next(request for request in requests if request.url.path.endswith("/unauth"))
     assert unauth_request.content == b""
     assert result == {"success": True, "mac": "AA:BB:CC:DD:EE:FF"}
+
+
+@pytest.mark.contract
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reply", "confirmed"),
+    [
+        ({}, False),
+        ({"errorCode": "0"}, False),
+        ({"errorCode": 0, "result": []}, False),
+        ({"errorCode": 0, "result": {"success": False}}, False),
+        ({"errorCode": 0, "authorized": True}, False),
+        ({"errorCode": 0, "result": {"authorized": False}}, True),
+    ],
+)
+async def test_openapi_scoped_revoke_requires_positive_wire_evidence(
+    reply: dict[str, object], confirmed: bool
+) -> None:
+    """Do not clear the cleanup fence based on incomplete or contradictory JSON."""
+    requests: list[httpx.Request] = []
+    adapter = _adapter(requests, reply=reply)
+    if confirmed:
+        assert (await adapter.revoke("AA:BB:CC:DD:EE:FF", require_confirmation=True))["success"]
+    else:
+        with pytest.raises(OmadaClientError):
+            await adapter.revoke("AA:BB:CC:DD:EE:FF", require_confirmation=True)
+    assert sum(request.url.path.endswith("/unauth") for request in requests) == 1
 
 
 @pytest.mark.contract
@@ -102,6 +132,8 @@ async def test_openapi_revoke_treats_not_found_as_success() -> None:
         "success": True,
         "mac": "AA:BB:CC:DD:EE:FF",
     }
+    with pytest.raises(OmadaClientError):
+        await adapter.revoke(mac="AA:BB:CC:DD:EE:FF", require_confirmation=True)
 
 
 @pytest.mark.contract

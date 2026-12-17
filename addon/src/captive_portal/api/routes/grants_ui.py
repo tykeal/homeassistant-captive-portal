@@ -249,11 +249,14 @@ async def revoke_grant(
     except GrantNotFoundError:
         logger.warning("Grant not found for revoke: %s", grant_id)
         return safe_admin_redirect(root, "/admin/grants/?error=Grant+not+found")
+    except GrantOperationError:
+        return safe_admin_redirect(root, "/admin/grants/?error=Authorization+still+in+progress")
 
     # Best-effort controller revocation
     revocation_result = await _revoke_with_controller(
         adapter=omada_adapter,
         grant=grant,
+        session=session,
     )
 
     # Audit log
@@ -274,7 +277,7 @@ async def revoke_grant(
         return safe_admin_redirect(
             root,
             "/admin/grants/"
-            "?success=Grant+revoked+successfully"
+            "?success=Grant+revoked+locally"
             "&error=Controller+revocation+failed"
             "%3B+may+need+manual+attention",
         )

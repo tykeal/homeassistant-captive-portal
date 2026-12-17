@@ -10,6 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
 from captive_portal.controllers.tp_omada.adapter_protocol import OmadaControllerAdapter
@@ -23,6 +24,7 @@ from captive_portal.persistence.database import get_session
 from captive_portal.security.csrf import CSRFProtection, get_csrf_protection
 from captive_portal.security.session_middleware import require_admin
 from captive_portal.services.audit_service import AuditService
+from captive_portal.services.captive_revoke_service import revoke_retained_grant
 from captive_portal.services.grant_service import (
     GrantNotFoundError,
     GrantOperationError,
@@ -48,6 +50,7 @@ class RevocationResult:
 async def _revoke_with_controller(
     adapter: OmadaControllerAdapter | None,
     grant: AccessGrant,
+    session: Session | None = None,
 ) -> RevocationResult:
     """Attempt to revoke a grant on the Omada controller.
 
@@ -62,10 +65,18 @@ async def _revoke_with_controller(
     Args:
         adapter: Omada controller adapter or None.
         grant: The revoked grant.
+        session: Request session used to find the listener's persistence engine.
 
     Returns:
         RevocationResult with optional controller_error.
     """
+    pending = "Database updated, controller revocation may need manual attention."
+    if session is not None:
+        retained, _ = await revoke_retained_grant(cast(Engine, session.get_bind()), grant.id)
+        if retained is not None:
+            return RevocationResult(controller_error=None if retained else pending)
+        if adapter is None and grant.controller_grant_id:
+            return RevocationResult(controller_error=pending)
     if adapter is None or not grant.mac:
         return RevocationResult()
 
@@ -330,7 +341,9 @@ async def revoke_grant(
         )
 
         # Attempt controller revocation (best-effort)
-        revocation_result = await _revoke_with_controller(adapter=omada_adapter, grant=grant)
+        revocation_result = await _revoke_with_controller(
+            adapter=omada_adapter, grant=grant, session=session
+        )
 
         audit_metadata: dict[str, str | None] = {}
         if revocation_result.controller_error:
@@ -350,3 +363,5 @@ async def revoke_grant(
 
     except GrantNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except GrantOperationError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))

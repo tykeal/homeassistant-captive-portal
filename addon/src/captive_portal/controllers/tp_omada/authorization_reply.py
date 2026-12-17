@@ -57,3 +57,27 @@ def require_authorization(payload: dict[str, Any]) -> dict[str, Any]:
         if "authorized" in fields and fields["authorized"] is not True:
             raise OmadaAuthorizationUnconfirmed("Controller did not confirm authorization")
     return result
+
+
+def require_revocation(payload: dict[str, Any]) -> None:
+    """Require a positive OpenAPI revoke envelope, not merely a successful HTTP status."""
+    code = payload.get("errorCode")
+    if type(code) is not int or code != 0:
+        raise OmadaAuthorizationUnconfirmed("Controller did not confirm revocation")
+    result = payload.get("result")
+    if result is None:
+        result = {}
+    if not isinstance(result, dict):
+        raise OmadaAuthorizationUnconfirmed("Malformed controller revocation result")
+    for fields in (payload, result):
+        if ("success" in fields and fields["success"] is not True) or (
+            "authorized" in fields and fields["authorized"] is not False
+        ):
+            raise OmadaAuthorizationUnconfirmed("Controller did not confirm revocation")
+
+
+def require_legacy_revocation(payload: dict[str, Any]) -> None:
+    """Confirm a legacy short reauthorization rather than accepting a contradiction."""
+    result = require_authorization(payload)
+    if any("success" in fields and fields["success"] is not True for fields in (payload, result)):
+        raise OmadaAuthorizationUnconfirmed("Controller did not confirm revocation")

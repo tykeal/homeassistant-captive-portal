@@ -9,6 +9,7 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
 from captive_portal.models.omada_config import OmadaConfig
+from captive_portal.models.omada_expiry_settings import OmadaExpirySettings
 from captive_portal.models.omada_guest_status import OmadaGuestStatus
 
 FRESHNESS = timedelta(seconds=15)
@@ -25,9 +26,16 @@ def save_settings(session: Session, update: Callable[[OmadaConfig], bool]) -> Om
         session.connection().exec_driver_sql("BEGIN IMMEDIATE")
         existing = session.get(OmadaConfig, 1, populate_existing=True)
         config = existing if existing is not None else OmadaConfig()
+        previous = (
+            config.model_dump_json()
+            if config.intent == "enabled" and (config.omada_configured or config.openapi_configured)
+            else None
+        )
         if not update(config):
             session.rollback()
             return None
+        if config.intent == "disabled" and previous is not None:
+            session.merge(OmadaExpirySettings(config_json=previous))
         config.settings_revision += 1
         config.accepted_utc = datetime.now(UTC)
         session.add(config)
@@ -38,6 +46,19 @@ def save_settings(session: Session, update: Callable[[OmadaConfig], bool]) -> Om
     except Exception:
         session.rollback()
         raise
+
+
+def read_disabled_expiry_settings(engine: Engine) -> OmadaConfig | None:
+    """Load retained credentials for expiry, never for a new admission."""
+    with Session(engine) as session:
+        session.connection().exec_driver_sql("BEGIN")
+        intent = session.exec(select(OmadaConfig.intent).where(OmadaConfig.id == 1)).first()
+        if intent != "disabled":
+            return None
+        previous = session.get(OmadaExpirySettings, 1)
+        return (
+            OmadaConfig.model_validate_json(previous.config_json) if previous is not None else None
+        )
 
 
 def read_settings(engine: Engine) -> tuple[OmadaConfig, OmadaGuestStatus | None]:
@@ -127,10 +148,13 @@ def confirm_guest_access(
     an otherwise valid grant from finalizing, and this function never commits or
     extends the report's freshness.
     """
-    config = session.get(OmadaConfig, 1, populate_existing=True)
-    if config is None or config.settings_revision != revision:
-        return False
-    report = session.get(OmadaGuestStatus, 1, populate_existing=True)
+    config_matches = (
+        select(OmadaConfig.id)
+        .where(OmadaConfig.id == 1, OmadaConfig.settings_revision == revision)
+        .exists()
+    )
+    statement = select(OmadaGuestStatus).where(OmadaGuestStatus.id == 1, config_matches)
+    report = session.exec(statement.execution_options(populate_existing=True)).first()
     if (
         report is None
         or report.settings_revision != revision

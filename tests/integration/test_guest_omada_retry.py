@@ -3,7 +3,7 @@
 """Verify that captive submission succeeds only after positive controller authorization."""
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from functools import partial
 from pathlib import Path
 from threading import Event
@@ -16,18 +16,26 @@ from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
 from captive_portal.api.routes.guest_authorization import captive_request
-from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
+from captive_portal.config import omada_config
+from captive_portal.controllers.tp_omada.adapter_factory import OmadaBackend, OmadaRuntimeConfig
 from captive_portal.controllers.tp_omada.authorization_reply import (
     OmadaAuthorizationTransportError,
     OmadaAuthorizationUnconfirmed,
 )
 from captive_portal.controllers.tp_omada.base_client import OmadaClientError
 from captive_portal.controllers.tp_omada.legacy_adapter import OmadaLegacyAdapter
+from captive_portal.controllers.tp_omada.openapi_adapter import (
+    OmadaOpenApiAdapter,
+    OpenApiSiteCache,
+)
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.models.audit_log import AuditLog
+from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.voucher import Voucher, VoucherStatus
 from captive_portal.persistence.omada_reload_repository import read_settings, save_settings
+from captive_portal.services import captive_revoke_service, captive_revoke_target
+from captive_portal.services import grant_expiry_service as expiry
 from captive_portal.services import guest_omada_monitor as module
 from captive_portal.services.audit_service import AuditService
 from captive_portal.services.captive_attempt_service import CaptiveAttemptService
@@ -420,6 +428,175 @@ async def test_cancelled_controller_wait_releases_voucher_for_retry(
         _assert_unconsumed(engine, codes[0])
         assert await _submit_code(guest, "POST", codes[0]) == 303
         assert writes == 2
+
+
+def _pinned_site_for_revoke(adapter: Any, backend: OmadaBackend) -> str:
+    """Verify backend-specific pins and return the site used for revocation."""
+    if backend == "openapi":
+        assert adapter.site_cache.site_id == "site-original"
+        assert adapter.client.client_secret == "test-plaintext"
+        site: str = adapter.site_cache.site_name
+    else:
+        assert adapter.client.password == "test-plaintext"
+        site = adapter.site_id
+    return site
+
+
+def _advance_expiry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the next worker iteration observe the new grant's natural expiry."""
+    future = datetime.now(UTC) + timedelta(hours=8)
+
+    class FutureClock:
+        """Advance only durable revocation, not application timers or guest claims."""
+
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            """Expose the fixed instant in the caller's requested timezone."""
+            return future.astimezone(tz) if tz is not None else future.replace(tzinfo=None)
+
+    monkeypatch.setattr(captive_revoke_service, "datetime", FutureClock)
+
+
+async def _authorize_after_cleanup_and_disable(path: Path, code: str) -> None:
+    """Confirm that a successful revoke safely reopens the device to current settings."""
+    async with listeners(path) as (ingress, guest):
+        await ingress.app.state.grant_expiry_service.process_once()
+        await guest.app.state.captive_omada.poll()
+        assert await _submit_code(guest, "POST", code) == 303
+        await ingress.app.state.grant_expiry_service.process_once()
+        with Session(ingress.app.state.db_engine) as session:
+            assert save_settings(session, partial(_set_intent, intent="disabled")) is not None
+
+
+async def _assert_pinned_expiry_after_disable(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Expire the valid grant only once, using its pinned target after restart."""
+    _advance_expiry(monkeypatch)
+    async with listeners(path) as (ingress, _guest):
+        assert await ingress.app.state.grant_expiry_service.process_once() == 1
+        assert await ingress.app.state.grant_expiry_service.process_once() == 0
+
+
+async def _hold_expiry(_worker: expiry.GrantExpiryService) -> None:
+    """Only explicit passes may start revocation."""
+    await asyncio.Event().wait()
+
+
+async def _skip_admin_probe(*_: object) -> None:
+    """Only the fake checked captive controller should issue test writes."""
+
+
+def _enable_with_credentials(config: OmadaConfig) -> bool:
+    """Persist only ciphertext; the test uses a stub decryption boundary."""
+    _enable(config)
+    config.username = "legacy-account"
+    config.encrypted_password = "test-ciphertext-legacy"
+    config.client_id = "openapi-client"
+    config.encrypted_client_secret = "test-ciphertext-openapi"
+    return True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["legacy", "openapi"])
+async def test_acknowledged_failed_finalize_is_revoked_after_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: OmadaBackend
+) -> None:
+    """Keep cleanup durable and pin it to the old controller during a cutover."""
+    controller = "https://controller.example.test"
+    latest = "https://replacement.example.test"
+    override = "1234567890abcdef"
+    revoke_started, finish_revoke = asyncio.Event(), asyncio.Event()
+    revocations: list[tuple[str, str, str]] = []
+    writes: list[str] = []
+    finalize = CaptiveAttemptService.finalize
+    failing = True
+
+    async def probe(config: OmadaConfig) -> OmadaRuntimeConfig:
+        """Return the chosen backend with distinct routing identities."""
+        return OmadaRuntimeConfig(
+            selected_backend=backend,
+            selection_reason="fake",
+            base_url=config.controller_url,
+            controller_id="0123456789ab",
+            site_name="pinned-site",
+            verify_ssl=True,
+            site_cache=OpenApiSiteCache(site_name="pinned-site", site_id="site-original"),
+        )
+
+    async def authorize(adapter: Any, **_: object) -> dict[str, str]:
+        """Acknowledge the real captive route's single write."""
+        writes.append(adapter.client.base_url)
+        return {"grant_id": "confirmed", "status": "active"}
+
+    async def revoke(adapter: Any, **_: object) -> dict[str, bool]:
+        """Hold the first low-level revoke until the competing POST finishes."""
+        site = _pinned_site_for_revoke(adapter, backend)
+        revocations.append((adapter.client.base_url, backend, site))
+        if len(revocations) == 1:
+            revoke_started.set()
+            await finish_revoke.wait()
+            raise OmadaClientError("temporary failure")
+        return {"success": True}
+
+    def finalize_or_fail(service: CaptiveAttemptService, *args: Any, **kwargs: Any) -> AccessGrant:
+        """Fail local finalization only after the actual route receives an acknowledgment."""
+        if failing:
+            raise OperationalError("private-sql", {}, RuntimeError("private-db-error"))
+        return finalize(service, *args, **kwargs)
+
+    def replace_controller(config: OmadaConfig) -> bool:
+        """Change the latest settings independently of the abandoned write."""
+        config.controller_url = latest
+        return True
+
+    def decrypt(ciphertext: str) -> str:
+        """Require the ciphertext from the original backend's saved revision."""
+        assert ciphertext == f"test-ciphertext-{backend}"
+        return "test-plaintext"
+
+    adapter_type = OmadaLegacyAdapter if backend == "legacy" else OmadaOpenApiAdapter
+    monkeypatch.setattr(adapter_type, "authorize", authorize)
+    monkeypatch.setattr(adapter_type, "revoke", revoke)
+    monkeypatch.setattr(module, "build_checked_omada_config", probe)
+    monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
+    monkeypatch.setattr(expiry.GrantExpiryService, "start", _hold_expiry)
+    monkeypatch.setattr(omada_config, "build_omada_config", _skip_admin_probe)
+    monkeypatch.setattr(captive_revoke_target, "decrypt_credential", decrypt)
+    monkeypatch.setattr(CaptiveAttemptService, "finalize", finalize_or_fail)
+    path = tmp_path / "acknowledged.sqlite"
+    codes = ("CLEAN001", "CLEAN002") if backend == "legacy" else ("0123", "4567")
+    async with listeners(path) as (ingress, guest):
+        engine = ingress.app.state.db_engine
+        with Session(engine) as session:
+            assert save_settings(session, _enable_with_credentials) is not None
+            _seed_codes(session, codes)
+        await guest.app.state.captive_omada.poll()
+        assert await _submit_code(guest, "POST", codes[0], site=override) == 502
+        assert writes == [controller]
+        _assert_unconsumed(engine, codes[0])
+        with Session(engine) as session:
+            stored = session.exec(select(CaptiveRevokeJob)).one()
+            assert "test-plaintext" not in stored.target_json
+            assert f"test-ciphertext-{backend}" in stored.target_json
+            assert save_settings(session, replace_controller) is not None
+
+    failing = False
+    async with listeners(path) as (ingress, guest):
+        await guest.app.state.captive_omada.poll()
+        cleanup = asyncio.create_task(ingress.app.state.grant_expiry_service.process_once())
+        try:
+            await asyncio.wait_for(revoke_started.wait(), 1)
+            assert await _submit_code(guest, "POST", codes[1]) == 503
+            assert writes == [controller]
+        finally:
+            finish_revoke.set()
+            await cleanup
+
+    await _authorize_after_cleanup_and_disable(path, codes[1])
+    assert writes == [controller, latest]
+    expected_site = override if backend == "legacy" else "pinned-site"
+    assert revocations == [(controller, backend, expected_site)] * 2
+    await _assert_pinned_expiry_after_disable(path, monkeypatch)
+    assert revocations[-1] == (latest, backend, "pinned-site")
 
 
 @pytest.mark.asyncio

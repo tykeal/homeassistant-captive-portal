@@ -7,19 +7,23 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from sqlalchemy import delete, update
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.models.audit_log import AuditLog
+from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.omada_guest_status import OmadaGuestStatus
 from captive_portal.models.voucher import Voucher, VoucherStatus
 from captive_portal.persistence.access_grant_repository import AccessGrantRepository
+from captive_portal.persistence.captive_revoke_repository import has_revocation_fence
 from captive_portal.persistence.omada_reload_repository import (
     confirm_guest_access,
     guest_display_state,
 )
+from captive_portal.services.captive_revoke_target import CaptiveRevokeTarget
 from captive_portal.services.voucher_service import (
     VoucherDeviceLimitError,
     VoucherRedemptionError,
@@ -52,22 +56,22 @@ def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
-def _check_revision(session: Session, revision: int, generation: str | None, now: datetime) -> None:
+def _check_revision(
+    session: Session, revision: int, generation: str | None, now: datetime
+) -> OmadaConfig:
     """Verify admission against the committed settings under the writer lock."""
-    config = session.exec(
-        select(OmadaConfig.settings_revision, OmadaConfig.intent).where(OmadaConfig.id == 1)
-    ).first()
-    if config != (revision, "enabled"):
+    config = session.get(OmadaConfig, 1)
+    if config is None or config.settings_revision != revision or config.intent != "enabled":
         raise StaleAdmission
     if generation is not None:
         report = session.get(OmadaGuestStatus, 1)
         if (
             report is None
             or report.runtime_generation != generation
-            or guest_display_state(OmadaConfig(settings_revision=revision), report, now)
-            not in {"applied", "confirmed"}
+            or guest_display_state(config, report, now) not in {"applied", "confirmed"}
         ):
             raise StaleAdmission
+    return config
 
 
 def _eligible_voucher(session: Session, code: str, now: datetime) -> Voucher:
@@ -110,6 +114,25 @@ def _live_reservation(session: Session, grant_id: UUID, now: datetime) -> Access
     ):
         raise LeaseLost
     return grant
+
+
+def _prepare_cleanup(
+    session: Session, grant: AccessGrant, target: CaptiveRevokeTarget | None, config: OmadaConfig
+) -> None:
+    """Persist recovery before I/O, in the same commit as the reservation."""
+    if target is None:
+        return
+    if has_revocation_fence(session, grant.mac):
+        raise LeaseBusy
+    assert grant.reservation_deadline_utc is not None
+    session.add(
+        CaptiveRevokeJob(
+            id=grant.id,
+            mac=grant.mac,
+            due_utc=_utc(grant.reservation_deadline_utc),
+            target_json=target.with_credentials(config).model_dump_json(),
+        )
+    )
 
 
 def _finalize_voucher(session: Session, grant: AccessGrant, code: str, now: datetime) -> None:
@@ -159,12 +182,17 @@ class CaptiveAttemptService:
                 raise
 
     def reserve_booking(
-        self, grant: AccessGrant, *, revision: int, generation: str | None = None
+        self,
+        grant: AccessGrant,
+        *,
+        revision: int,
+        generation: str | None = None,
+        revoke_target: CaptiveRevokeTarget | None = None,
     ) -> AccessGrant:
         """Reserve an eligible booking or reject its duplicate under the writer lock."""
         with self._writer() as session:
             now = self.clock()
-            _check_revision(session, revision, generation, now)
+            config = _check_revision(session, revision, generation, now)
             existing = AccessGrantRepository(session).find_pending_or_active_by_mac(
                 grant.mac, now=now
             )
@@ -176,20 +204,28 @@ class CaptiveAttemptService:
                 if entry.reservation_deadline_utc is not None:
                     raise LeaseBusy
             grant.reservation_deadline_utc = now + RESERVATION_LIFETIME
+            _prepare_cleanup(session, grant, revoke_target, config)
             session.add(grant)
         return grant
 
     def reserve_voucher(
-        self, code: str, mac: str, *, revision: int, generation: str | None = None
+        self,
+        code: str,
+        mac: str,
+        *,
+        revision: int,
+        generation: str | None = None,
+        revoke_target: CaptiveRevokeTarget | None = None,
     ) -> AccessGrant:
         """Reserve a voucher slot without consuming it."""
         with self._writer() as session:
             now = self.clock()
             voucher = _eligible_voucher(session, code, now)
             _available_slot(AccessGrantRepository(session), voucher, mac, now)
-            _check_revision(session, revision, generation, now)
+            config = _check_revision(session, revision, generation, now)
             grant = make_voucher_grant(voucher, mac, now)
             grant.reservation_deadline_utc = now + RESERVATION_LIFETIME
+            _prepare_cleanup(session, grant, revoke_target, config)
             session.add(grant)
         return grant
 
@@ -223,9 +259,16 @@ class CaptiveAttemptService:
                 confirm_guest_access(session, revision=revision, generation=generation, now=now)
             if success_audit is not None:
                 session.add(success_audit)
+            session.exec(
+                update(CaptiveRevokeJob)
+                .where(col(CaptiveRevokeJob.id) == grant.id)
+                .values(expiry=True, due_utc=_utc(grant.end_utc))
+            )
         return grant
 
-    def release(self, grant_id: UUID) -> None:
+    def release(
+        self, grant_id: UUID, *, acknowledged: bool = False, interrupted: bool = False
+    ) -> None:
         """Remove only the unfinalized reservation owned by this attempt."""
         with self._writer() as session:
             statement = select(AccessGrant).where(
@@ -236,6 +279,16 @@ class CaptiveAttemptService:
             grant = session.exec(statement).first()
             if grant is not None:
                 session.delete(grant)
+                unclaimed = (
+                    col(CaptiveRevokeJob.id) == grant_id,
+                    col(CaptiveRevokeJob.claim).is_(None),
+                )
+                if acknowledged:
+                    session.exec(
+                        update(CaptiveRevokeJob).where(*unclaimed).values(due_utc=self.clock())
+                    )
+                elif not interrupted:
+                    session.exec(delete(CaptiveRevokeJob).where(*unclaimed))
 
 
 def _same_booking(first: AccessGrant, second: AccessGrant) -> bool:

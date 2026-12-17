@@ -30,6 +30,8 @@ class FailingAdapter:
         vid: str | None = None,
         ssid_name: str | None = None,
         radio_id: str | None = None,
+        *,
+        require_confirmation: bool = False,
     ) -> dict[str, Any]:
         """Raise a controller error for revoke attempts."""
         raise OmadaClientError("controller unavailable")

@@ -21,10 +21,13 @@ from captive_portal.api.routes.omada_settings_helpers import (
 )
 from captive_portal.config import omada_config
 from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
+from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.omada_guest_status import OmadaGuestStatus
 from captive_portal.security.password_hashing import hash_password
+from captive_portal.services import captive_revoke_service, captive_revoke_target
+from captive_portal.services import grant_expiry_service as expiry
 from captive_portal.services.guest_omada_monitor import GuestOmadaMonitor
 
 from .conftest import extract_csrf_token
@@ -252,6 +255,116 @@ async def test_admin_settings_read_failure_never_renders_applied_or_defaults_for
         assert "Admin connection test:</strong> Not run" in response.text
         assert "Save Settings" not in response.text
         assert "private-database-message" not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["legacy", "openapi"])
+@pytest.mark.parametrize("manual", [False, True])
+async def test_disable_and_restart_keep_expiry_on_the_previous_controller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str, manual: bool
+) -> None:
+    """Disable new access while retaining the last enabled expiry credentials."""
+    controller = "https://previous.example.test"
+    calls: list[tuple[str, str, str]] = []
+    confirmed = False
+
+    async def hold(_worker: expiry.GrantExpiryService) -> None:
+        """Only explicit passes may change persisted grant state."""
+        await asyncio.Event().wait()
+
+    async def build(config: OmadaConfig, *_: object) -> OmadaRuntimeConfig:
+        """Build from the durable previous settings, not the disabled form."""
+        assert config.controller_url == controller
+        assert config.openapi_mode == backend
+        assert config.site_name == "Original"
+        assert config.encrypted_password == "encrypted-legacy"
+        assert config.encrypted_client_secret == "encrypted-openapi"
+        return OmadaRuntimeConfig(
+            selected_backend="legacy" if backend == "legacy" else "openapi",
+            selection_reason="fake",
+            base_url=controller,
+            controller_id="0123456789ab",
+            site_name=config.site_name,
+            verify_ssl=True,
+        )
+
+    class Adapter:
+        """Record the pinned expiry target and return an explicit outcome."""
+
+        def __init__(self, runtime: OmadaRuntimeConfig) -> None:
+            """Capture the relevant controller selection."""
+            self.runtime = runtime
+
+        async def revoke(self, **_: object) -> dict[str, bool]:
+            """Do not acknowledge the first expiry attempt."""
+            calls.append(
+                (self.runtime.base_url, self.runtime.selected_backend, self.runtime.site_name)
+            )
+            return {"success": confirmed}
+
+    monkeypatch.setattr(expiry.GrantExpiryService, "start", hold)
+    monkeypatch.setattr(omada_config, "build_omada_config", build)
+    monkeypatch.setattr(captive_revoke_target, "decrypt_credential", lambda _: "fake-secret")
+    monkeypatch.setattr(captive_revoke_service, "build_omada_adapter", Adapter)
+    path = tmp_path / "disable-expiry.sqlite"
+    async with listeners(path) as (ingress, _guest):
+        await _login(ingress)
+        now = datetime.now(UTC)
+        with Session(ingress.app.state.db_engine) as session:
+            session.add(
+                OmadaConfig(
+                    intent="enabled",
+                    controller_url=controller,
+                    username="operator",
+                    client_id="client",
+                    site_name="Original",
+                    openapi_mode=backend,
+                    encrypted_password="encrypted-legacy",
+                    encrypted_client_secret="encrypted-openapi",
+                )
+            )
+            grant = AccessGrant(
+                device_id="AA:BB:CC:DD:EE:FF",
+                mac="AA:BB:CC:DD:EE:FF",
+                controller_grant_id="known",
+                start_utc=now - timedelta(hours=1),
+                end_utc=now + timedelta(minutes=5 if manual else -5),
+                status=GrantStatus.ACTIVE,
+            )
+            session.add(grant)
+            session.commit()
+            grant_id = grant.id
+        page = await ingress.client.get(_SETTINGS)
+        assert (
+            await ingress.client.post(
+                _SETTINGS, data={"csrf_token": extract_csrf_token(page.text), "intent": "disabled"}
+            )
+        ).status_code == 303
+        assert ingress.app.state.omada_config is None
+
+    async with listeners(path) as (ingress, guest):
+        assert ingress.app.state.omada_config is None
+        await guest.app.state.captive_omada.poll()
+        assert await guest.app.state.captive_omada.admit() is None
+        worker = ingress.app.state.grant_expiry_service
+        if manual:
+            login = await ingress.client.post(
+                "/api/admin/auth/login", json={"username": "statusadmin", "password": _PASSWORD}
+            )
+            response = await ingress.client.post(
+                f"/api/grants/{grant_id}/revoke",
+                headers={"X-CSRF-Token": login.json()["csrf_token"]},
+            )
+            assert response.status_code == 200 and response.json()["controller_error"]
+        else:
+            assert await worker.process_once() == 0
+        confirmed = True
+        assert await worker.process_once() == (0 if manual else 1)
+        with Session(ingress.app.state.db_engine) as session:
+            stored = session.get(AccessGrant, grant_id)
+            expected = GrantStatus.REVOKED if manual else GrantStatus.EXPIRED
+            assert stored is not None and stored.status == expected
+    assert calls == [(controller, backend, "Original")] * 2
 
 
 @pytest.mark.asyncio

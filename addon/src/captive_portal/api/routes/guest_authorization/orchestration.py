@@ -98,7 +98,7 @@ async def _process_authorization(
         csrf=csrf,
     )
     monitor: GuestOmadaMonitor | None = getattr(request.app.state, "captive_omada", None)
-    attempt = CaptiveRequest(monitor)
+    attempt = CaptiveRequest(monitor, omada_params)
     try:
         decision = await _dispatch_authorization_decision(
             request=request,
@@ -112,7 +112,6 @@ async def _process_authorization(
         dependencies.session.rollback()
         grant = await attempt.complete(
             decision.grant,
-            omada_params,
             success_audit=build_success_audit(
                 request=request,
                 client_ip=flow_context.client_ip,

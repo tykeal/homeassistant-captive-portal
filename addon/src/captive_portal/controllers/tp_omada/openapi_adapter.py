@@ -10,7 +10,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from captive_portal.controllers.tp_omada.authorization_reply import require_authorization
+from captive_portal.controllers.tp_omada.authorization_reply import (
+    require_authorization,
+    require_revocation,
+)
 from captive_portal.controllers.tp_omada.base_client import OmadaClientError
 from captive_portal.controllers.tp_omada.openapi_client import OpenApiClient
 
@@ -190,6 +193,8 @@ class OmadaOpenApiAdapter:
         vid: str | None = None,
         ssid_name: str | None = None,
         radio_id: str | None = None,
+        *,
+        require_confirmation: bool = False,
     ) -> dict[str, Any]:
         """Deauthorize a client through the OpenAPI hotspot unauth endpoint.
 
@@ -201,6 +206,7 @@ class OmadaOpenApiAdapter:
             vid: Ignored legacy compatibility parameter.
             ssid_name: Ignored legacy compatibility parameter.
             radio_id: Ignored legacy compatibility parameter.
+            require_confirmation: Require a positive one-shot reply, including on retries.
 
         Returns:
             Existing application-compatible revocation mapping.
@@ -208,10 +214,12 @@ class OmadaOpenApiAdapter:
         del grant_id, gateway_mac, ap_mac, vid, ssid_name, radio_id
         path_mac = format_openapi_mac(mac)
         site_id = await self.get_site_id()
+        path = self._hotspot_client_path(site_id, path_mac, "unauth")
+        if require_confirmation:
+            require_revocation(await self.client.post_authorization(path))
+            return {"success": True, "mac": path_mac.replace("-", ":")}
         try:
-            await self.client.post(
-                self._hotspot_client_path(site_id, path_mac, "unauth"),
-            )
+            await self.client.post(path)
         except OmadaClientError as exc:
             if exc.status_code == 404:
                 return {"success": True, "mac": path_mac.replace("-", ":")}

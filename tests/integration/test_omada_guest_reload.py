@@ -30,10 +30,14 @@ from .conftest import extract_csrf_token
 from .omada_reload_harness import Listener, listeners
 
 
-async def _submit_code(listener: Listener, method: str, code: str) -> int:
+async def _submit_code(
+    listener: Listener, method: str, code: str, *, site: str | None = None
+) -> int:
     """Submit an eligible code via either of the real captive form paths."""
     form = await listener.client.get("/guest/authorize?clientMac=AA-BB-CC-DD-EE-FF")
     data = {"csrf_token": extract_csrf_token(form.text), "code": code}
+    if site is not None:
+        data["site"] = site
     if method == "GET":
         response = await listener.client.get(
             "/guest/authorize", params={**data, "clientMac": "AA-BB-CC-DD-EE-FF"}

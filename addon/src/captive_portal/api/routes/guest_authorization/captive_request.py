@@ -4,6 +4,7 @@
 
 import asyncio
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime
 from threading import Event
 
@@ -29,11 +30,12 @@ from captive_portal.services.captive_attempt_service import (
     LeaseLost,
     StaleAdmission,
 )
+from captive_portal.services.captive_revoke_target import CaptiveRevokeTarget
 from captive_portal.services.guest_omada_monitor import CheckedRuntime, GuestOmadaMonitor
 from captive_portal.services.voucher_service import VoucherRedemptionError
 
 from .context import GuestOmadaParams
-from .controller import apply_legacy_site_override, apply_omada_metadata, confirmed_controller_id
+from .controller import apply_omada_metadata, apply_site_override, confirmed_controller_id, truncate
 
 logger = logging.getLogger("captive_portal.guest")
 _RETRY = "Wi-Fi access could not be granted. Please try again or contact your host."
@@ -65,10 +67,12 @@ def _not_ready(state: str) -> CaptiveRequestError:
 class CaptiveRequest:
     """Pin one local runtime and own the new reservation until commit or release."""
 
-    def __init__(self, monitor: GuestOmadaMonitor | None) -> None:
+    def __init__(self, monitor: GuestOmadaMonitor | None, params: GuestOmadaParams) -> None:
         """Capture the owning listener, never an administrative or expiry adapter."""
         self.monitor = monitor
+        self.params = params
         self.snapshot: CheckedRuntime | None = None
+        self.revoke_target: CaptiveRevokeTarget | None = None
 
     def has_local_runtime(self) -> bool:
         """Allow stable eligibility errors before showing unavailable settings."""
@@ -85,7 +89,30 @@ class CaptiveRequest:
             if runtime is None:
                 raise _not_ready(state)
         self.snapshot = runtime
+        self.revoke_target = self._revoke_target(runtime)
         return monitor, runtime
+
+    def _revoke_target(self, checked: CheckedRuntime) -> CaptiveRevokeTarget:
+        """Pin the exact routing arguments used for dispatch, before the first write."""
+        runtime = checked.runtime
+        params = self.params
+        return CaptiveRevokeTarget(
+            backend=runtime.selected_backend,
+            base_url=runtime.base_url,
+            controller_id=runtime.controller_id,
+            site_name=(
+                apply_site_override(params.site, runtime.site_name)
+                if runtime.selected_backend == "legacy"
+                else runtime.site_name
+            ),
+            openapi_site_id=runtime.site_cache.site_id if runtime.site_cache is not None else None,
+            verify_ssl=runtime.verify_ssl,
+            gateway_mac=truncate(params.gateway_mac, 17),
+            ap_mac=truncate(params.ap_mac, 17),
+            vid=truncate(params.vid, 8),
+            ssid_name=truncate(params.ssid_name, 64),
+            radio_id=truncate(params.radio_id, 2),
+        )
 
     async def reserve_booking(self, grant: AccessGrant) -> AccessGrant:
         """Reserve an eligible booking using the admitted revision."""
@@ -97,6 +124,7 @@ class CaptiveRequest:
                 grant,
                 revision=runtime.revision,
                 generation=runtime.generation if monitor.publish else None,
+                revoke_target=self.revoke_target,
             )
         except ActiveBooking as exc:
             raise CaptiveRequestError(
@@ -119,6 +147,7 @@ class CaptiveRequest:
                 mac,
                 revision=runtime.revision,
                 generation=runtime.generation if monitor.publish else None,
+                revoke_target=self.revoke_target,
             )
         except StaleAdmission as exc:
             _, state = await monitor.admission()
@@ -126,19 +155,20 @@ class CaptiveRequest:
         except (LeaseBusy, SQLAlchemyError, TimeoutError) as exc:
             raise _reservation_error(exc) from exc
 
-    async def complete(
-        self, grant: AccessGrant, params: GuestOmadaParams, *, success_audit: AuditLog
-    ) -> AccessGrant:
+    async def complete(self, grant: AccessGrant, *, success_audit: AuditLog) -> AccessGrant:
         """Dispatch once outside SQLite and commit only a positively confirmed result."""
         monitor, runtime = self.monitor, self.snapshot
         assert monitor is not None and runtime is not None
         service = CaptiveAttemptService(monitor.engine)
         committed = False
+        acknowledged = False
+        interrupted = False
         try:
             if not monitor.is_current(runtime):
                 raise _not_ready("unavailable")
-            apply_omada_metadata(grant, params)
-            controller_id = await self._dispatch(grant, params, monitor, runtime)
+            apply_omada_metadata(grant, self.params)
+            controller_id = await self._dispatch(grant, monitor, runtime)
+            acknowledged = True
             cancelled = Event()
             result = await monitor.write_attempt(
                 cancelled.set,
@@ -152,12 +182,24 @@ class CaptiveRequest:
             )
             committed = True
             return result
+        except asyncio.CancelledError:
+            interrupted = True
+            raise
+        except CaptiveRequestError as exc:
+            interrupted = exc.reason in {"omada_systemic_failure", "omada_unconfirmed"}
+            raise
         except (LeaseLost, VoucherRedemptionError, SQLAlchemyError, TimeoutError) as exc:
             raise CaptiveRequestError("captive_finalize_failed") from exc
         finally:
             if not committed:
                 try:
-                    await monitor.write_attempt(None, service.release, grant.id)
+                    await monitor.write_attempt(
+                        None,
+                        service.release,
+                        grant.id,
+                        acknowledged=acknowledged,
+                        interrupted=interrupted,
+                    )
                 except (SQLAlchemyError, TimeoutError) as exc:
                     logger.warning(
                         "Could not release captive reservation; it will expire (%s)",
@@ -167,13 +209,14 @@ class CaptiveRequest:
     async def _dispatch(
         self,
         grant: AccessGrant,
-        params: GuestOmadaParams,
         monitor: GuestOmadaMonitor,
         runtime: CheckedRuntime,
     ) -> str | None:
         """Classify a single write without using raw response details in the portal."""
-        adapter = build_omada_adapter(runtime.runtime)
-        apply_legacy_site_override(adapter, params.site)
+        assert self.revoke_target is not None
+        adapter = build_omada_adapter(
+            replace(runtime.runtime, site_name=self.revoke_target.site_name)
+        )
         expires = grant.reservation_deadline_utc
         assert expires is not None
         remaining = (expires.replace(tzinfo=UTC) - datetime.now(UTC)).total_seconds()

@@ -40,6 +40,8 @@ class _FakeAdapter:
         vid: str | None = None,
         ssid_name: str | None = None,
         radio_id: str | None = None,
+        *,
+        require_confirmation: bool = False,
     ) -> dict[str, Any]:
         """Revoke the fake client and echo contract parameters."""
         return {"success": True, "mac": mac}

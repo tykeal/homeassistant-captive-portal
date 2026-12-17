@@ -6,7 +6,10 @@ import math
 from datetime import UTC, datetime
 from typing import Any
 
-from captive_portal.controllers.tp_omada.authorization_reply import require_authorization
+from captive_portal.controllers.tp_omada.authorization_reply import (
+    require_authorization,
+    require_legacy_revocation,
+)
 from captive_portal.controllers.tp_omada.legacy_client import (
     OmadaLegacyClient,
 )
@@ -179,6 +182,8 @@ class OmadaLegacyAdapter:
         vid: str | None = None,
         ssid_name: str | None = None,
         radio_id: str | None = None,
+        *,
+        require_confirmation: bool = False,
     ) -> dict[str, Any]:
         """Revoke device authorization by re-authorizing with minimal duration.
 
@@ -194,6 +199,7 @@ class OmadaLegacyAdapter:
             vid: VLAN ID for Gateway auth mode
             ssid_name: SSID name for EAP auth mode
             radio_id: Radio identifier for EAP auth mode
+            require_confirmation: Use one-shot legacy reauthorization and verify the reply.
 
         Returns:
             dict with keys:
@@ -221,7 +227,11 @@ class OmadaLegacyAdapter:
         )
 
         endpoint = f"/{self.client.controller_id}/api/v2/hotspot/extPortal/auth"
-        await self._post_with_managed_client(endpoint, payload)
+        reply = await self._post_with_managed_client(
+            endpoint, payload, authorize=require_confirmation
+        )
+        if require_confirmation:
+            require_legacy_revocation(reply)
         return {"success": True, "mac": mac}
 
     async def update(

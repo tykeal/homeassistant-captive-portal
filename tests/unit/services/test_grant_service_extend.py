@@ -3,11 +3,13 @@
 """Test grant extension logic (US2: Admin manages access grants)."""
 
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 from sqlmodel import Session
 
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
+from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
 from captive_portal.persistence.repositories import AccessGrantRepository
 from captive_portal.services.grant_service import (
     GrantOperationError,
@@ -39,6 +41,29 @@ def _make_grant(
 
 class TestGrantServiceExtend:
     """Test GrantService.extend() method."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("confirmed", [False, True])
+    async def test_cannot_extend_during_or_after_pinned_revoke(
+        self, db_session: Session, confirmed: bool
+    ) -> None:
+        """Do not reactivate local access during or after device-wide revocation."""
+        grant = _make_grant(db_session)
+        now = datetime.now(UTC)
+        db_session.add(
+            CaptiveRevokeJob(
+                id=grant.id,
+                mac=grant.mac,
+                target_json="",
+                due_utc=now,
+                expiry=True,
+                claim=None if confirmed else uuid4(),
+                confirmed_utc=now if confirmed else None,
+            )
+        )
+        db_session.commit()
+        with pytest.raises(GrantOperationError, match="revocation"):
+            await GrantService(db_session).extend(grant.id, additional_minutes=30)
 
     @pytest.mark.asyncio
     async def test_extend_grant_increases_end_utc(self, db_session: Session) -> None:

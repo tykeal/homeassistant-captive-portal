@@ -130,6 +130,8 @@ false active grants, consumed uses or permanent duplicate blocks.
 - [X] T037 Run the real-route SC-001–004 matrix in `specs/016-guest-omada-config-reload/quickstart.md` with `tests/integration/test_omada_guest_reload.py`, `tests/integration/test_omada_guest_status.py` and `tests/integration/test_guest_omada_retry.py`; verify cutoff-time and backend assertions alongside T033–T034, not only eventual success.
 - [ ] T038 Run locked full pytest with coverage and `ruff check addon/src tests` as in `specs/016-guest-omada-config-reload/quickstart.md`; pass `.pre-commit-config.yaml` and `.github/workflows/build-test.yaml` / `.github/workflows/type-check.yaml` gates, preserving coverage, SPDX, typing, docstrings and C901 ≤10. Keep implementation commits separate from task-status updates to `specs/016-guest-omada-config-reload/tasks.md`.
 - [ ] T039 After green CI, execute the supported Home Assistant add-on and controller smoke checks in `specs/016-guest-omada-config-reload/quickstart.md`: first save, switch, disable and idle outage/recovery with separate listeners, both code types, and unchanged ingress isolation; record firmware, convergence timing and outcomes in the implementation PR.
+- [ ] T040 [US3] Regress and implement durable, pinned cleanup for an acknowledged captive write whose finalization fails; fence competing device operations and require positive revocation before retiring the job. Verify restart, transient failure, expiry routing, and receipt parsing on both backends.
+- [ ] T041 [US3] Preserve existing expiry and operator revocation across disable/restart using encrypted, expiry-only data; validate that the retained configuration is never used for new authorization or historical grant repair.
 
 ## Dependencies & Parallel Execution
 
@@ -153,6 +155,8 @@ Green tasks in checklist order where they share files or interfaces. T033
 and T034 can be prepared separately; do not run the latency measurement
 concurrently with other resource-intensive tests. T037 precedes the final
 T038 sign-off; T039 waits for green CI.
+T040 and T041 are review-driven release requirements and precede the
+final T038 sign-off.
 
 ## Requirement Coverage & Delivery Strategy
 
@@ -166,6 +170,7 @@ T038 sign-off; T039 waits for green CI.
 | FR-006, SC-001, SC-003 — disable authorization without losing non-network functions | T009, T012, T015–T016, T025–T026, T036–T037 |
 | FR-007, SC-004 — controller modes and backend compatibility | T010, T014, T023, T027, T031, T035, T037 |
 | FR-008, SC-003 — existing eligibility, success flows and safe audit | T024–T026, T028–T032, T034 |
+| FR-009 — pinned cleanup and disable-safe expiry | T040–T041 |
 | SC-004 — successful voucher latency with watcher | T033, T037 |
 
 **MVP first**: Demonstrate US1's save-to-checked-runtime loop first, then

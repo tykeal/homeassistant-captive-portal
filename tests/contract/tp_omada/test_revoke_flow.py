@@ -165,6 +165,32 @@ async def test_omada_revoke_response_not_found() -> None:
 
 @pytest.mark.contract
 @pytest.mark.asyncio
+@pytest.mark.parametrize("confirmed", [False, True])
+async def test_scoped_legacy_revoke_uses_one_shot_acknowledgment(confirmed: bool) -> None:
+    """Use only the one-shot adapter path and reject omitted controller outcomes."""
+    client = OmadaClient(
+        base_url="https://ctrl.test:8043",
+        controller_id="test-ctrl",
+        username="user",
+        password="pass",
+    )
+    adapter = OmadaAdapter(client=client, site_id="Default")
+    client._client = object()  # type: ignore[assignment]
+    once = AsyncMock(return_value={"errorCode": 0} if confirmed else {})
+    retry = AsyncMock()
+    client.post_authorization = once  # type: ignore[method-assign]
+    client.post_with_retry = retry  # type: ignore[method-assign]
+    if confirmed:
+        assert (await adapter.revoke("AA:BB:CC:DD:EE:FF", require_confirmation=True))["success"]
+    else:
+        with pytest.raises(OmadaClientError):
+            await adapter.revoke("AA:BB:CC:DD:EE:FF", require_confirmation=True)
+    once.assert_awaited_once()
+    retry.assert_not_awaited()
+
+
+@pytest.mark.contract
+@pytest.mark.asyncio
 async def test_omada_revoke_succeeds_via_post_with_retry() -> None:
     """Revoke routes through post_with_retry for built-in retry support."""
     client = OmadaClient(
