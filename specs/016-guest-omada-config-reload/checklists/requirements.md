@@ -37,5 +37,8 @@ SPDX-License-Identifier: Apache-2.0
 - Scope and acceptance coverage were checked against issue #231, the
   specification precedent in #191, the running-listener and admin settings
   code paths, and the documented Omada dependency.
+- The 25-second acceptance window covers guest settings adoption and
+  supported checks, including recovery. Confirmed guest access is a separate
+  outcome requiring a real authorization for the current runtime generation.
 - This checklist assesses whether the specification defines verifiable
   outcomes. It does not claim that the behavior has been implemented or tested.
