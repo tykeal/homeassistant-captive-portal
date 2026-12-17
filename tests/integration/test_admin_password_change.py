@@ -97,6 +97,57 @@ async def test_rotation_rechecks_verified_snapshot(
 
 
 @pytest.mark.asyncio
+async def test_rotation_invalidates_login_that_verified_the_old_password(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A competing sign-in cannot publish a session from a previous credential generation."""
+    async with (
+        account_listener(tmp_path / "rotation-login.sqlite", {"willow": AdminRole.ADMIN}) as (
+            admin,
+            ids,
+        ),
+        staff_client(admin, "willow") as client,
+    ):
+        loop = asyncio.get_running_loop()
+        verified = asyncio.Event()
+        resume = Event()
+        real_verify = password_hashing.verify_password
+        intercept = True
+
+        def verify(password: str, phc: str) -> bool:
+            """Pause the first verification while the rotation completes independently."""
+            nonlocal intercept
+            result = real_verify(password, phc)
+            if intercept:
+                intercept = False
+                loop.call_soon_threadsafe(verified.set)
+                assert resume.wait(5)
+            return result
+
+        monkeypatch.setattr(password_hashing, "verify_password", verify)
+        task = asyncio.create_task(
+            admin.client.post(
+                "/api/admin/auth/login", json={"username": "willow", "password": STAFF_FIXTURE}
+            )
+        )
+        try:
+            await asyncio.wait_for(verified.wait(), 3)
+            rotated = await client.post(
+                _ROTATE, json={"current_password": STAFF_FIXTURE, "new_password": _NEW_PASSWORD}
+            )
+            assert rotated.status_code == 204
+        finally:
+            resume.set()
+            rejected = await task
+        assert rejected.status_code == 401 and not rejected.cookies
+        with Session(admin.app.state.db_engine) as db:
+            row = db.get(AdminUser, ids["willow"])
+            assert row is not None and row.session_generation == 2
+        async with staff_client(admin, "willow", password=_NEW_PASSWORD) as fresh:
+            assert (await fresh.get("/api/grants/")).status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_failed_rotation_never_renews_idle_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

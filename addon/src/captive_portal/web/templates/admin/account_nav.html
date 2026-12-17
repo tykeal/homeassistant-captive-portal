@@ -1,0 +1,17 @@
+{# SPDX-FileCopyrightText: 2026 Andrew Grimberg <tykeal@bardicgrove.org>
+   SPDX-License-Identifier: Apache-2.0 #}
+<nav>
+    {% for section, label in [
+        ("dashboard", "Dashboard"), ("grants", "Grants"), ("vouchers", "Vouchers"),
+        ("integrations", "Integrations"), ("omada-settings", "Omada"),
+        ("portal-settings", "Settings")
+    ] %}
+    <a href="{{ rp }}/admin/{{ section }}/" class="nav-link{% if active_nav == section %} active{% endif %}">{{ label }}</a>
+    {% endfor %}
+    {% if request.state.staff_principal %}
+    <a href="{{ rp }}/admin/password/" class="nav-link{% if active_nav == 'password' %} active{% endif %}">Change Password</a>
+    {% endif %}
+    <form action="{{ rp }}/admin/logout" method="POST" class="nav-inline-form">
+        <button type="submit" class="btn-link">Logout</button>
+    </form>
+</nav>

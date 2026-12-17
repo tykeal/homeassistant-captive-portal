@@ -3,6 +3,8 @@
 """Verify the rotation page and navigation under standalone and ingress paths."""
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,25 @@ from tests.integration.admin_account_harness import account_listener, staff_clie
 
 _PAGE = "/admin/password/"
 _ASSET = "/static/themes/default/admin-password.js"
+
+
+def test_rotation_client_does_not_send_confirmation_or_retain_credentials() -> None:
+    """Execute the packaged script against a minimal browser form and fetch harness."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is needed to exercise the browser script")
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "addon/src/captive_portal/web/themes/default/admin-password.js"
+    )
+    run = subprocess.run(
+        [node, str(Path(__file__).with_name("admin_password_browser.cjs")), str(source)],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
 
 
 @pytest.mark.asyncio

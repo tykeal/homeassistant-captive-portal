@@ -302,6 +302,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         admin_auth,
         admin_login_ui,
         admin_logout_ui,
+        admin_password_ui,
         audit_config,
         captive_detect,
         dashboard_ui,
@@ -323,6 +324,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     app.include_router(admin_auth.router)
     app.include_router(admin_login_ui.router)
     app.include_router(admin_logout_ui.router)
+    app.include_router(admin_password_ui.router)
     app.include_router(audit_config.router)
     app.include_router(captive_detect.router)
     app.include_router(dashboard_ui.router)
