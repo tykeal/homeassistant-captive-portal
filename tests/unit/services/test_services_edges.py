@@ -423,18 +423,10 @@ async def test_grant_service_rejects_invalid_create_and_extend() -> None:
         await service.extend(uuid4(), 0)
 
 
-class _MissingGrantRepo:
-    """Grant repository double that returns no grants."""
-
-    def get_by_id(self, _grant_id: Any) -> None:
-        """Return no grant for any ID."""
-        return
-
-
 @pytest.mark.asyncio
-async def test_grant_service_extend_missing_grant() -> None:
+async def test_grant_service_extend_missing_grant(db_session: Session) -> None:
     """Grant extension raises when the grant ID does not exist."""
-    service = GrantService(cast(Session, object()), grant_repo=cast(Any, _MissingGrantRepo()))
+    service = GrantService(db_session)
 
     with pytest.raises(GrantNotFoundError):
         await service.extend(uuid4(), 10)

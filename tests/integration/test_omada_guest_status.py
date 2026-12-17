@@ -360,6 +360,12 @@ async def test_disable_and_restart_keep_expiry_on_the_previous_controller(
             assert await worker.process_once() == 0
         confirmed = True
         assert await worker.process_once() == (0 if manual else 1)
+        if manual:
+            response = await ingress.client.post(
+                f"/api/grants/{grant_id}/revoke",
+                headers={"X-CSRF-Token": login.json()["csrf_token"]},
+            )
+            assert response.status_code == 200 and response.json()["controller_error"] is None
         with Session(ingress.app.state.db_engine) as session:
             stored = session.get(AccessGrant, grant_id)
             expected = GrantStatus.REVOKED if manual else GrantStatus.EXPIRED

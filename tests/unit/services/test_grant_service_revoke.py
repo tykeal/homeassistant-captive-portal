@@ -8,6 +8,7 @@ import pytest
 from sqlmodel import Session
 
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
+from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
 from captive_portal.persistence.repositories import AccessGrantRepository
 from captive_portal.services.grant_service import GrantService
 
@@ -35,6 +36,25 @@ def _make_grant(
 
 class TestGrantServiceRevoke:
     """Test GrantService.revoke() method."""
+
+    @pytest.mark.asyncio
+    async def test_pinned_job_is_due_when_local_revocation_commits(
+        self, db_session: Session
+    ) -> None:
+        """A restart before the HTTP handler sends the revoke must not delay cleanup."""
+        grant = _make_grant(db_session)
+        grant_id = grant.id
+        now = datetime.now(UTC)
+        db_session.add(
+            CaptiveRevokeJob(
+                id=grant_id, mac=grant.mac, target_json="{}", due_utc=grant.end_utc, expiry=True
+            )
+        )
+        db_session.commit()
+        await GrantService(db_session).revoke(grant_id, current_time=now)
+        with Session(db_session.get_bind()) as reader:
+            job = reader.get(CaptiveRevokeJob, grant_id)
+            assert job is not None and job.due_utc.replace(tzinfo=UTC) == now
 
     @pytest.mark.asyncio
     async def test_revoke_active_grant_transitions_to_revoked(self, db_session: Session) -> None:

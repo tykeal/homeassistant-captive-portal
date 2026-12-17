@@ -182,20 +182,27 @@ class GrantService:
         if current_time is None:
             current_time = datetime.now(UTC)
 
-        grant = self.grant_repo.get_by_id(grant_id)
+        self.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        grant = self.session.get(AccessGrant, grant_id, populate_existing=True)
         if not grant:
+            self.session.rollback()
             raise GrantNotFoundError(f"Grant {grant_id} not found")
 
         # Idempotent - revoke already-revoked grant is no-op
         if grant.status == GrantStatus.REVOKED:
+            self.session.rollback()
             return grant
         if grant.reservation_deadline_utc is not None:
+            self.session.rollback()
             raise GrantOperationError("Cannot revoke an in-flight captive authorization")
 
         # Revoke grant: set status and end time to current time
         grant.status = GrantStatus.REVOKED
         grant.end_utc = current_time
         grant.updated_utc = current_time
+        job = self.session.get(CaptiveRevokeJob, grant_id)
+        if job is not None and job.expiry and job.confirmed_utc is None:
+            job.due_utc = min(current_time, job.due_utc.replace(tzinfo=UTC))
 
         self.grant_repo.commit()
         return grant

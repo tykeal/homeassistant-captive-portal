@@ -165,8 +165,13 @@ async def test_omada_revoke_response_not_found() -> None:
 
 @pytest.mark.contract
 @pytest.mark.asyncio
-@pytest.mark.parametrize("confirmed", [False, True])
-async def test_scoped_legacy_revoke_uses_one_shot_acknowledgment(confirmed: bool) -> None:
+@pytest.mark.parametrize(
+    ("reply", "confirmed"),
+    [({}, False), ({"errorCode": 0, "success": False}, False), ({"errorCode": 0}, True)],
+)
+async def test_scoped_legacy_revoke_uses_one_shot_acknowledgment(
+    reply: dict[str, object], confirmed: bool
+) -> None:
     """Use only the one-shot adapter path and reject omitted controller outcomes."""
     client = OmadaClient(
         base_url="https://ctrl.test:8043",
@@ -176,7 +181,7 @@ async def test_scoped_legacy_revoke_uses_one_shot_acknowledgment(confirmed: bool
     )
     adapter = OmadaAdapter(client=client, site_id="Default")
     client._client = object()  # type: ignore[assignment]
-    once = AsyncMock(return_value={"errorCode": 0} if confirmed else {})
+    once = AsyncMock(return_value=reply)
     retry = AsyncMock()
     client.post_authorization = once  # type: ignore[method-assign]
     client.post_with_retry = retry  # type: ignore[method-assign]

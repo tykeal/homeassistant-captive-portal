@@ -81,21 +81,18 @@ async def _revoke_with_controller(
         return RevocationResult()
 
     try:
-        await adapter.revoke(
+        result = await adapter.revoke(
             mac=grant.mac,
             gateway_mac=grant.omada_gateway_mac,
             ap_mac=grant.omada_ap_mac,
             vid=grant.omada_vid,
             ssid_name=grant.omada_ssid_name,
             radio_id=grant.omada_radio_id,
+            require_confirmation=True,
         )
-        return RevocationResult()
+        return RevocationResult(controller_error=None if result.get("success") is True else pending)
     except (OmadaClientError, OmadaRetryExhaustedError) as exc:
-        _logger.error(
-            "Controller revocation failed for MAC %s: %s",
-            grant.mac,
-            exc,
-        )
+        _logger.error("Controller revocation did not complete (%s)", type(exc).__name__)
         return RevocationResult(
             controller_error=("Database updated, controller revocation may need manual attention."),
         )
