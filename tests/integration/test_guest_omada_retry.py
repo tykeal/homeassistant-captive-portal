@@ -44,7 +44,7 @@ from captive_portal.persistence.omada_reload_repository import (
     save_settings,
 )
 from captive_portal.services import (
-    captive_attempt_service,
+    captive_finalization,
     captive_revoke_service,
     captive_revoke_target,
 )
@@ -309,7 +309,7 @@ async def test_guest_confirmation_is_written_once_per_continuous_generation(
         """Return a positive controller acknowledgment for each request."""
         return {"grant_id": "confirmed", "status": "active"}
 
-    monkeypatch.setattr(captive_attempt_service, "confirm_guest_access", observe)
+    monkeypatch.setattr(captive_finalization, "confirm_guest_access", observe)
     monkeypatch.setattr(module, "build_checked_omada_config", _probe)
     monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
     monkeypatch.setattr(OmadaLegacyAdapter, "authorize", authorize)

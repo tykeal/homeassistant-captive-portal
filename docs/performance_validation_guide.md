@@ -198,6 +198,14 @@ done | sort -n | awk '
 
 ## 6. Concurrent Session Handling
 
+The automated captive voucher benchmark posts three waves of 50 vouchers and
+requires a p95 of at most 800 ms. Under contention, queued voucher writes at the
+same phase can share a SQLite commit. Every reservation and its revocation record
+must still be durable before contacting the controller; activation and voucher use
+are committed separately after confirmation. When investigating a regression,
+check time spent waiting for the writer and its commits as well as controller
+response time.
+
 ### 6.1 Concurrent Health Checks
 
 Test that the application handles concurrent connections without errors:

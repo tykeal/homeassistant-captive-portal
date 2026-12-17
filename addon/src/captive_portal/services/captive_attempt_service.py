@@ -4,6 +4,7 @@
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -16,18 +17,23 @@ from captive_portal.models.audit_log import AuditLog
 from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.omada_guest_status import OmadaGuestStatus
-from captive_portal.models.voucher import Voucher, VoucherStatus
+from captive_portal.models.voucher import Voucher
 from captive_portal.persistence.access_grant_repository import AccessGrantRepository
 from captive_portal.persistence.captive_revoke_repository import revocation_fence
-from captive_portal.persistence.omada_reload_repository import (
-    confirm_guest_access,
-    guest_display_state,
+from captive_portal.persistence.omada_reload_repository import guest_display_state
+from captive_portal.services.captive_finalization import (
+    AttemptFinalization,
+    LeaseLost,
+    activate_attempt,
+    eligible_voucher,
+    finalization_grant,
+    finalize_confirmed_vouchers,
+    sqlite_utc,
 )
 from captive_portal.services.captive_revoke_target import CaptiveRevokeTarget
 from captive_portal.services.voucher_service import (
     VoucherDeviceLimitError,
     VoucherRedemptionError,
-    account_voucher_use,
     make_voucher_grant,
 )
 
@@ -43,19 +49,10 @@ _ADMISSION_STATE = (
         col(OmadaConfig.intent) == "enabled",
     )
 )
-_SCHEDULE_EXPIRY = (
-    update(CaptiveRevokeJob)
-    .where(col(CaptiveRevokeJob.id) == bindparam("owned_grant"))
-    .values(expiry=True, due_utc=bindparam("expiry_due"))
-)
 
 
 class LeaseBusy(Exception):
     """A competing reservation is still pending and the guest can retry."""
-
-
-class LeaseLost(Exception):
-    """The expected reservation no longer owns the authorization slot."""
 
 
 class StaleAdmission(Exception):
@@ -66,9 +63,15 @@ class ActiveBooking(Exception):
     """A matching active grant is a genuine duplicate."""
 
 
-def _utc(value: datetime) -> datetime:
-    """Interpret SQLite's naive datetime values as UTC."""
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+@dataclass(frozen=True, slots=True)
+class VoucherReservation:
+    """Capture a request's voucher, device, and admitted controller evidence."""
+
+    code: str
+    mac: str
+    revision: int
+    generation: str | None
+    revoke_target: CaptiveRevokeTarget | None
 
 
 def _check_revision(
@@ -93,15 +96,6 @@ def _check_revision(
     return config
 
 
-def _eligible_voucher(voucher: Voucher | None, now: datetime) -> Voucher:
-    """Recheck eligibility without updating activation, counts or lifecycle."""
-    if voucher is None or voucher.status in {VoucherStatus.REVOKED, VoucherStatus.EXPIRED}:
-        raise VoucherRedemptionError("This code is no longer valid.")
-    if voucher.is_activated_for_expiry and voucher.expires_utc < now:
-        raise VoucherRedemptionError("This code has expired.")
-    return voucher
-
-
 def _available_slot(
     repository: AccessGrantRepository, voucher: Voucher, now: datetime, counted: int, duplicate: int
 ) -> None:
@@ -119,18 +113,6 @@ def _available_slot(
         raise LeaseBusy
 
 
-def _live_reservation(grant: AccessGrant | None, now: datetime) -> AccessGrant:
-    """Return only the caller's unexpired, unfinalized captive reservation."""
-    if (
-        grant is None
-        or grant.status != GrantStatus.PENDING
-        or grant.reservation_deadline_utc is None
-        or _utc(grant.reservation_deadline_utc) <= now
-    ):
-        raise LeaseLost
-    return grant
-
-
 def _prepare_cleanup(
     session: Session, grant: AccessGrant, target: CaptiveRevokeTarget | None, config: OmadaConfig
 ) -> None:
@@ -142,26 +124,10 @@ def _prepare_cleanup(
         CaptiveRevokeJob(
             id=grant.id,
             mac=grant.mac,
-            due_utc=_utc(grant.reservation_deadline_utc),
+            due_utc=sqlite_utc(grant.reservation_deadline_utc),
             target_json=target.with_credentials(config).model_dump_json(),
         )
     )
-
-
-def _finalize_voucher(session: Session, grant_id: UUID, code: str, now: datetime) -> AccessGrant:
-    """Read the owned reservation and account the matching eligible voucher."""
-    state = AccessGrantRepository(session).voucher_finalization_state(code, grant_id)
-    if state is None:
-        raise LeaseLost
-    candidate, voucher, occupied = state
-    grant = _live_reservation(candidate, now)
-    if grant.voucher_code != code:
-        raise LeaseLost
-    voucher = _eligible_voucher(voucher, now)
-    if occupied >= voucher.max_devices:
-        raise VoucherDeviceLimitError("This code has reached its maximum number of devices.")
-    account_voucher_use(voucher, now)
-    return grant
 
 
 class CaptiveAttemptService:
@@ -236,20 +202,57 @@ class CaptiveAttemptService:
     ) -> AccessGrant:
         """Reserve a voucher slot without consuming it."""
         with self._writer() as session:
-            now = self.clock()
-            repository = AccessGrantRepository(session)
-            candidate, counted, duplicate = repository.voucher_reservation_state(
-                code, mac, now
-            ) or (None, 0, 0)
-            voucher = _eligible_voucher(candidate, now)
-            _available_slot(repository, voucher, now, counted, duplicate)
-            config = _check_revision(
-                session, revision, generation, now, mac if revoke_target is not None else None
+            return self._reserve_voucher(
+                session, VoucherReservation(code, mac, revision, generation, revoke_target)
             )
-            grant = make_voucher_grant(voucher, mac, now)
-            grant.reservation_deadline_utc = now + RESERVATION_LIFETIME
-            _prepare_cleanup(session, grant, revoke_target, config)
-            session.add(grant)
+
+    def reserve_voucher_batch(
+        self, requests: list[VoucherReservation]
+    ) -> list[AccessGrant | Exception]:
+        """Return individual denials and publish reservations only after the shared commit."""
+        if len(requests) == 1:
+            request = requests[0]
+            return [
+                self.reserve_voucher(
+                    request.code,
+                    request.mac,
+                    revision=request.revision,
+                    generation=request.generation,
+                    revoke_target=request.revoke_target,
+                )
+            ]
+        results: list[AccessGrant | Exception] = []
+        with self._writer() as session:
+            for request in requests:
+                try:
+                    grant = self._reserve_voucher(session, request)
+                except (LeaseBusy, StaleAdmission, VoucherRedemptionError) as exc:
+                    results.append(exc)
+                else:
+                    session.flush()
+                    results.append(grant)
+        return results
+
+    def _reserve_voucher(self, session: Session, request: VoucherReservation) -> AccessGrant:
+        """Complete all eligibility checks before staging the lease or recovery record."""
+        now = self.clock()
+        repository = AccessGrantRepository(session)
+        candidate, counted, duplicate = repository.voucher_reservation_state(
+            request.code, request.mac, now
+        ) or (None, 0, 0)
+        voucher = eligible_voucher(candidate, now)
+        _available_slot(repository, voucher, now, counted, duplicate)
+        config = _check_revision(
+            session,
+            request.revision,
+            request.generation,
+            now,
+            request.mac if request.revoke_target is not None else None,
+        )
+        grant = make_voucher_grant(voucher, request.mac, now)
+        grant.reservation_deadline_utc = now + RESERVATION_LIFETIME
+        _prepare_cleanup(session, grant, request.revoke_target, config)
+        session.add(grant)
         return grant
 
     def finalize(
@@ -264,37 +267,42 @@ class CaptiveAttemptService:
         cancelled: Callable[[], bool] | None = None,
     ) -> AccessGrant:
         """Commit activation, voucher use and success audit after confirmed controller I/O."""
-        published = False
+        request = AttemptFinalization(
+            attempt,
+            controller_grant_id,
+            success_audit,
+            guest_evidence,
+            can_confirm,
+            on_confirmation,
+            cancelled,
+        )
         with self._writer(cancelled) as session:
             now = self.clock()
-            if attempt.voucher_code is not None:
-                grant = _finalize_voucher(session, attempt.id, attempt.voucher_code, now)
-            else:
-                grant = _live_reservation(session.get(AccessGrant, attempt.id), now)
-            grant.status = GrantStatus.ACTIVE
-            grant.reservation_deadline_utc = None
-            grant.controller_grant_id = controller_grant_id
-            grant.omada_gateway_mac = attempt.omada_gateway_mac
-            grant.omada_ap_mac = attempt.omada_ap_mac
-            grant.omada_vid = attempt.omada_vid
-            grant.omada_ssid_name = attempt.omada_ssid_name
-            grant.omada_radio_id = attempt.omada_radio_id
-            grant.updated_utc = now
-            if guest_evidence is not None and can_confirm is not None and can_confirm():
-                revision, generation = guest_evidence
-                published = confirm_guest_access(
-                    session, revision=revision, generation=generation, now=now
-                )
-            if success_audit is not None:
-                session.add(success_audit)
-            # The journal row is not loaded in this session. Use the same writer
-            # connection directly rather than running ORM synchronization/autoflush.
-            session.connection().execute(
-                _SCHEDULE_EXPIRY, {"owned_grant": grant.id, "expiry_due": _utc(grant.end_utc)}
-            )
+            grant = finalization_grant(session, request, now)
+            published = activate_attempt(session, request, grant, now)
         if published and on_confirmation is not None:
             on_confirmation()
         return grant
+
+    def finalize_voucher_batch(
+        self, requests: list[AttemptFinalization]
+    ) -> list[AccessGrant | Exception]:
+        """Commit confirmed vouchers together, rolling back if any live member cancels late."""
+        if len(requests) == 1:
+            return [self.finalize_request(requests[0])]
+        return finalize_confirmed_vouchers(requests, self._writer, self.clock)
+
+    def finalize_request(self, request: AttemptFinalization) -> AccessGrant:
+        """Commit a single confirmed attempt through its ordinary finalization path."""
+        return self.finalize(
+            request.attempt,
+            controller_grant_id=request.controller_grant_id,
+            success_audit=request.success_audit,
+            guest_evidence=request.guest_evidence,
+            can_confirm=request.can_confirm,
+            on_confirmation=request.on_confirmation,
+            cancelled=request.cancelled,
+        )
 
     def release(
         self, grant_id: UUID, *, acknowledged: bool = False, interrupted: bool = False

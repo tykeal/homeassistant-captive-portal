@@ -24,6 +24,38 @@ from captive_portal.persistence.omada_reload_repository import (
 
 
 @pytest.mark.asyncio
+async def test_cancelled_drain_keeps_database_worker_owned(tmp_path: Path) -> None:
+    """A cancelled shutdown drain cannot lose a still-running SQLite worker."""
+    from captive_portal.services.guest_omada_monitor import GuestOmadaMonitor
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'cancelled-drain.sqlite'}")
+    monitor = GuestOmadaMonitor(engine, publish=False)
+    release = Event()
+
+    def database_read() -> int:
+        """Complete a real database operation once the test releases the worker."""
+        assert release.wait(3)
+        with engine.connect() as conn:
+            return int(conn.exec_driver_sql("SELECT 1").scalar_one())
+
+    worker = monitor._submit_db(database_read)
+    monitor.begin_shutdown()
+    drain = asyncio.create_task(monitor.drain_database())
+    try:
+        await asyncio.sleep(0)
+        drain.cancel()
+        await asyncio.sleep(0)
+        assert not worker.cancelled()
+        assert not drain.done()
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(drain, 2)
+        engine.dispose()
+    assert worker.result() == 1
+
+
+@pytest.mark.asyncio
 async def test_old_check_cannot_install_after_two_saves(tmp_path: Path) -> None:
     """A late probe cannot install an obsolete settings revision."""
     from captive_portal.services.guest_omada_monitor import GuestOmadaMonitor
