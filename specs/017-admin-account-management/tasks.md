@@ -54,13 +54,16 @@ before introducing new UI.
 - [ ] T020 Green for T015–T019: Replace all CRUD writers together in `addon/src/captive_portal/api/routes/admin_accounts.py`, `addon/src/captive_portal/persistence/admin_repositories.py` and `addon/src/captive_portal/services/admin_account_service.py`; reuse `addon/src/captive_portal/security/csrf.py`. Apply the shared new-password policy and bounded off-loop hashing to account creation, as at bootstrap. Extend the scoped fixed-detail parse/validation and denial-audit boundary in `addon/src/captive_portal/app.py` to Accounts routes. Recheck store membership/expiry and actor UUID/status/role/version/generation under the writer before target reads and decisions; validate uniqueness and proposed final role/status from locked rows, disallow self-removal and loss of the last active admin, stage attributable audit in the same transaction, and commit before generation-based revocation or cookie cleanup. Keep timestamps read-only except login and derive explicit response DTOs without private fields.
 - [ ] T021 Checkpoint: Verify the guarded API, bootstrap/create password-policy parity, fresh setup, legacy login and non-account active-role baseline on the real admin listener using `tests/integration/test_initial_admin_bootstrap.py`, `tests/integration/test_add_additional_admin.py`, `tests/integration/test_admin_principal.py`, `tests/integration/test_admin_account_concurrency.py` and `tests/contract/test_admin_accounts_contract.py`; require green CI before rotation. Do not ship an intermediate state with unguarded legacy account writers.
 
-Additional Red/Green evidence is part of the named tasks, not deferred:
+The following Red/Green evidence is part of the named tasks, not deferred.
+Use the [fixed limits and legacy rollout guidance](research.md#password-policy-and-worker-limits)
+before writing the credential Reds.
 
 | Red | Green |
 |---|---|
-| T005: Use controlled workers to assert finite queue capacity, generic busy on full queue or wait timeout, and slot release on success, error and cancellation. | T011: Shared two-call off-loop Argon2 limiter with finite queue and wait deadline, independent of attempt budgets. |
-| T008 (login/bootstrap), T015–T016 (create): Assert preparse body admission on the real admin app in ingress and standalone, including bounded reads when length is absent. Verify generic `413`, no parser or Argon2 call for rejected bodies, and exact legacy login verification for admitted bodies. | T014, then T020: Scope byte admission in `addon/src/captive_portal/app.py` to these credential routes, before body parsing in both deployment modes. Use the documented limit within supported legacy transport bounds. |
-| T006 and T019: Extend `tests/integration/test_admin_auth_login_logout.py` and `tests/integration/test_admin_session_timeout.py` for both logout routes and refreshed timeout settings. Use barriers and a fake clock at finalization to verify logout/expiry before the final check prevents mutation, and an admitted commit finishes before competing logout/refresh without preserving a logged-out or expired session. | T013 and T020: Share the gate in `addon/src/captive_portal/security/session_middleware.py` with `addon/src/captive_portal/api/routes/admin_auth.py`, `addon/src/captive_portal/api/routes/admin_logout_ui.py` and `refresh_runtime_session_config` (called from `portal_config.py` and `portal_settings_ui.py` in the same routes directory). Preserve existing route behavior; follow the [DB-first lock order](data-model.md#live-session-sessionstore--sessiondata). |
+| T005: Use controlled workers to assert two running calls, four waiting calls, generic `503` on a full queue or at the two-second wait deadline, and release on success, error and cancellation as specified. | T011: Implement these shared off-loop Argon2 limits independently of attempt budgets. |
+| T008 (login/bootstrap), T015–T016 (create): Assert the inclusive 1 MiB preparse limit on the real admin app in ingress and standalone, with declared and streamed lengths. Verify generic `413`, no parser or Argon2 call for rejected bodies, and exact legacy login verification for admitted bodies. | T014, then T020: Apply the same limit in `addon/src/captive_portal/app.py` to these credential routes before body parsing in both modes. |
+| T006: In `tests/integration/test_admin_auth_login_logout.py` and `tests/integration/test_admin_session_timeout.py`, hold the gate with a worker barrier and verify a separate loop task runs while each of the two logout handlers and each of the two timeout refresh callers waits. Verify deletion or timeout publication and expiry under the gate, with existing response behavior. No account writer is needed for this Red. | T013: Route both logout handlers (`addon/src/captive_portal/api/routes/admin_auth.py` and `addon/src/captive_portal/api/routes/admin_logout_ui.py`) and both async timeout refresh callers (`portal_config.py` and `portal_settings_ui.py` in the same directory) through nonblocking acquisition of the gate in `addon/src/captive_portal/security/session_middleware.py`. Preserve existing route behavior. |
+| T019: In `tests/integration/test_admin_account_finalization.py`, use barriers and a fake clock to prove logout or expiry (including expiry by timeout refresh) before the final check prevents a CRUD commit, while an admitted commit finishes before competing logout or refresh. | T020: Use the T013 gate for CRUD finalization following the [DB-first lock order](data-model.md#live-session-sessionstore--sessiondata). |
 
 ## Phase 3: User Story 1 — Change my password (P1)
 
@@ -77,17 +80,20 @@ check as soon as the shared Accounts writer cutover is green.
 - [ ] T025 [US1] Green for T022–T023: Wire the self-service route in `addon/src/captive_portal/api/routes/admin_auth.py`, extend the scoped parse/denial boundary to it in `addon/src/captive_portal/app.py`, reuse `addon/src/captive_portal/security/csrf.py` and the shared credential limits, and implement rotation in `addon/src/captive_portal/services/admin_account_service.py`. Verify exact current value and hash the candidate off-loop, reuse the locked actor/session recheck and compare the verified hash, then increment version and generation in the same commit as `admin.password.change`. Finalize cleanup and cookie removal only after commit; rejections must not renew the session.
 - [ ] T026 [US1] Green for T024: Add `addon/src/captive_portal/api/routes/admin_password_ui.py`, `addon/src/captive_portal/web/templates/admin/password.html`, `addon/src/captive_portal/web/templates/admin/account_nav.html` and `addon/src/captive_portal/web/themes/default/admin-password.js`; register in `addon/src/captive_portal/app.py`. Include shared navigation in `addon/src/captive_portal/web/templates/admin/dashboard.html`, `addon/src/captive_portal/web/templates/admin/grants_enhanced.html`, `addon/src/captive_portal/web/templates/admin/integrations.html`, `addon/src/captive_portal/web/templates/admin/omada_settings.html`, `addon/src/captive_portal/web/templates/admin/portal_settings.html` and `addon/src/captive_portal/web/templates/admin/vouchers.html`; render Change Password only for active staff and leave Accounts for T030. Prefix fetches/redirects/assets with root path and reuse existing layout and CSRF. Require green CI for the rotation checkpoint.
 
-In T022–T023 (Red), apply the same ingress and standalone preparse
-admission checks to rotation and verify admitted legacy current passwords
-without applying new-password policy. Reuse T019's ordering cases for
-rotation and use a fake clock to prove each rejection leaves last activity
-and the original idle deadline unchanged. In T025 (Green), extend byte
-admission and the DB-first finalization rule to rotation; skip idle renewal
-at request admission, not only in the handler.
+In T022–T023 (Red), apply the same 1 MiB preparse admission checks to
+rotation under ingress and standalone, and verify exact admitted legacy
+current passwords without new-password policy. In T023, apply the T019
+ordering cases to rotation, and prove with a fake clock that rejections
+leave last activity and the original idle deadline unchanged. In T025
+(Green), implement those rotation guarantees using the T013 gate, DB-first
+finalization and no idle renewal at request admission.
 
 ## Phase 4: Accounts checkpoint (US2 + US3)
 
 ### User Story 2 — Manage staff accounts (P1)
+
+**Prerequisite**: Validate T026 (including the T024 page tests) with green
+CI before starting either T027 or T028.
 
 **Goal**: Admins can list, create, edit and offboard without direct requests.
 **Independent test**: With two seeded admins, create a staff account with an
@@ -121,7 +127,7 @@ checks verify the existing writer/audit protections before final validation.
 ## Final Phase: Polish and cross-cutting validation
 
 - [ ] T034 After T036 and green CI on the measured revision, repeat T002's [performance procedure](quickstart.md#performance-baseline-and-final-gate-t002-and-t034) with the same workloads and compare all three results. Block merge on a threshold miss or regression. Verify live-hit lookup count in `tests/unit/security/test_session_middleware.py` and record Argon2 worker memory/latency.
-- [ ] T035 [P] Validate generated OpenAPI against `specs/017-admin-account-management/contracts/admin-accounts.md` via `tests/contract/test_admin_accounts_contract.py` and `tests/contract/test_admin_password_contract.py`. Update `docs/admin_ui_walkthrough.md`, `docs/quickstart.md` and `RELEASE_NOTES.md` for explicit creation roles, allowed PATCH fields, bootstrap/creation policy, session revocation and legacy behavior before release; do not change unrelated API contracts.
+- [ ] T035 [P] Validate generated OpenAPI against `specs/017-admin-account-management/contracts/admin-accounts.md` via `tests/contract/test_admin_accounts_contract.py` and `tests/contract/test_admin_password_contract.py`. Update `docs/admin_ui_walkthrough.md`, `docs/quickstart.md` and `RELEASE_NOTES.md` for explicit creation roles, allowed PATCH fields, bootstrap/creation policy, session revocation, and the legacy credential envelope and rollout/recovery guidance before release; do not change unrelated API contracts.
 - [ ] T036 Run the locked ruff, mypy and pytest coverage commands in `specs/017-admin-account-management/quickstart.md`; get green CI via `.github/workflows/build-test.yaml` and `.github/workflows/type-check.yaml`. Review attempt budgets and worker bounds, authorization/CSRF, audit rollback and redaction, upgrade and concurrent last-admin evidence before approving the implementation.
 - [ ] T037 After green CI, execute `specs/017-admin-account-management/quickstart.md` manual acceptance on fresh and upgraded Home Assistant ingress plus standalone; verify unchanged guest and per-active-role permissions. Record sanitized results showing at least 4/5 unassisted staff rotate and sign back in within two minutes and 4/5 admins discover Accounts, create and deactivate in under three minutes.
 
@@ -131,16 +137,16 @@ checks verify the existing writer/audit protections before final validation.
 Setup → Foundation (T003–T008 Red → T009–T014 Green
                      → T015–T019 Red → T020 cutover → T021 green CI)
 T021 green CI gate → US1 rotation API/UI (T022–T024 → T025/T026)
-Foundation → US2 page Reds (T027/T028)
-US1 navigation + US2 page Reds → US2 pages (T029/T030)
+T026 validated with green CI → US2 page Reds (T027/T028) → US2 pages (T029/T030)
 US1 + US2 → US3 verification (T031–T033) → Accounts checkpoint (green CI)
 Accounts checkpoint → T035 → T036 green CI → T034/T037
 ```
 
 - **US1**: Contract, rotation integration and UI Reds (T022–T024) use
   separate files. Land API changes before wiring shared app/navigation.
-- **US2**: Accounts and bootstrap browser Reds (T027/T028) are disjoint.
-  After both Reds and US1 navigation, T029 and T030 edit separate UI files.
+- **US2**: After T026 validation and green CI, Accounts and bootstrap
+  browser Reds (T027/T028) may run in parallel. After both Reds, T029 and
+  T030 edit separate UI files.
 - **US3**: Upgrade integration (T031) and writer/session review (T032)
   are independent once US2 is green. T033 consumes the upgrade results.
   Before any new writer ships, run its shared writer Reds T017–T019.

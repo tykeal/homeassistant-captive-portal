@@ -98,6 +98,8 @@ rewrite. Keep the unused persistent `AdminSession` table out of runtime auth.
 2. **Self-service rotation (FR-004–FR-006, FR-010).** Test verification,
    rejection, stale inputs, transactional audit and multi-session revocation
    first. Deliver the direct operation and ingress-compatible password page.
+   Validate T026 with green CI before starting the Accounts page Reds
+   (T027/T028).
 3. **Accounts UI (FR-001–FR-003, FR-007–FR-008, FR-010).** Test navigation,
    client validation, confirmation and ingress paths. Deliver Accounts
    against the API from the first checkpoint. Include US3 upgrade,

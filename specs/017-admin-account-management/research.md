@@ -16,15 +16,34 @@ normalization for the Argon2 input. Use normalized/case-folded forms only for
 whole-value blocklist and contextual matching. Apply no new-password length
 or blocklist rule to sign-in/current-password verification. Use the existing
 Argon2id parameters and UTF-8 handling, with a shared admin-worker limiter
-(two concurrent Argon2 calls per process, a finite admission queue and
-wait deadline, generic busy response when full or timed out) covering
-verification and hashing. Enforce a finite credential-body byte limit
-before JSON parsing or unbounded buffering on both ingress and standalone:
-reject an oversized declared length early and count received bytes even
-without a reliable length. Document the byte limit, queue capacity and wait
-deadline; keep legacy credentials within supported transport limits
-verifiable exactly, with no new-password policy or truncation. Do not retain
-secrets in limiter or rate-limit state.
+(two running calls and four waiting calls per admin process, with a
+two-second monotonic queue wait per call, not a hash execution timeout).
+Return generic `503` if the queue is full or no slot opens by the deadline.
+Cancellation removes a waiter; it does not free a running slot until the
+underlying call exits. The limiter applies to verification and hashing.
+
+Cap each credential body at 1 MiB (1,048,576 bytes of the entire JSON
+request, inclusive) before JSON parsing on ingress and standalone.
+Reject an oversized declared length early and count received bytes even
+without a reliable length. Return generic `413` without echoing input.
+Do not retain secrets in limiter or rate-limit state.
+
+The 1 MiB envelope leaves ample room for two JSON-escaped policy-sized
+passwords and historically long credentials while capping preparse input.
+Two running calls preserve the roughly 128 MiB Argon2 memory budget; four
+waiters allow a short staff burst without an unbounded backlog. The
+two-second wait sheds sustained contention without interrupting a hash.
+
+**Legacy compatibility and rollout**: Keep exact password verification
+for any admitted body, with no new per-password restriction on sign-in or
+current-password verification. Before upgrade, document the envelope and
+advise rotating unusually large legacy credentials on the old release
+where possible using an already supported workflow. After a `413`, retry
+with compact JSON if formatting overhead caused the rejection; never
+trim, normalize or truncate the password. If the exact credential still
+cannot fit, use the existing supported backup/restore and operator support
+path, not a new bypass or reset. Retain a pre-upgrade backup and verify
+admin access before retiring it.
 
 **Rationale**: The existing `security/password_hashing.py` accepts raw
 strings and uses 64 MiB per invocation. Limiting new inputs and hash
