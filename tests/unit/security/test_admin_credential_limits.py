@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 Andrew Grimberg <tykeal@bardicgrove.org>
+# SPDX-License-Identifier: Apache-2.0
+"""Check bounded administrative credential admission with a fake clock."""
+
+import asyncio
+from threading import Event
+
+import pytest
+
+from captive_portal.security.admin_credential_limits import (
+    AttemptBudget,
+    CredentialThrottled,
+    CredentialUnavailable,
+    CredentialWorkers,
+)
+
+
+def test_failures_and_inflight_share_budget_without_sliding_penalty() -> None:
+    """Each flow limits an exact principal independently and does not prolong refusal."""
+    now = 0.0
+    budget = AttemptBudget(lambda: now)
+    held = [budget.reserve("login", "staff") for _ in range(5)]
+    budget.finish(held[0], failed=True)
+    now = 0.25
+    with pytest.raises(CredentialThrottled) as denied:
+        budget.reserve("login", "staff")
+    assert denied.value.retry_after == 60
+    assert budget.reserve("rotation", "staff")
+    budget.finish(held[1], failed=False)
+    assert budget.reserve("login", "staff")
+    now = 59.01
+    with pytest.raises(CredentialThrottled) as denied:
+        budget.reserve("login", "staff")
+    assert denied.value.retry_after == 1
+    for handle in held[2:]:
+        budget.finish(handle, failed=True)
+    now = 60.0
+    assert budget.reserve("login", "staff")
+
+
+def test_aggregate_counts_distinct_principals() -> None:
+    """Distinct usernames cannot grow state past the aggregate reservation limit."""
+    budget = AttemptBudget(lambda: 0.0)
+    reservations = [budget.reserve("login", f"staff-{i}") for i in range(60)]
+    with pytest.raises(CredentialThrottled):
+        budget.reserve("login", "extra staff")
+    budget.finish(reservations[-1], failed=False)
+    assert budget.reserve("login", "extra staff")
+
+
+@pytest.mark.asyncio
+async def test_worker_admission_and_running_cancellation() -> None:
+    """Cancelling a caller does not make its still-running worker slot reusable."""
+    workers = CredentialWorkers(wait_seconds=0.1)
+    loop = asyncio.get_running_loop()
+    entered = [asyncio.Event(), asyncio.Event()]
+    release = Event()
+
+    def blocked_worker(index: int) -> int:
+        """Signal entry and wait for the test to release this worker."""
+        loop.call_soon_threadsafe(entered[index].set)
+        assert release.wait(5)
+        return index
+
+    first = asyncio.create_task(workers.run(lambda: blocked_worker(0)))
+    second = asyncio.create_task(workers.run(lambda: blocked_worker(1)))
+    try:
+        await asyncio.sleep(0)
+        assert not first.done() and not second.done()
+        await asyncio.wait_for(asyncio.gather(*(event.wait() for event in entered)), 2)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        queued = [asyncio.create_task(workers.run(lambda: 3)) for _ in range(4)]
+        await asyncio.sleep(0)
+        with pytest.raises(CredentialUnavailable):
+            await workers.run(lambda: 4)
+        assert all(
+            isinstance(error, CredentialUnavailable)
+            for error in await asyncio.gather(*queued, return_exceptions=True)
+        )
+    finally:
+        release.set()
+        await asyncio.gather(first, second, return_exceptions=True)
+    assert await workers.run(lambda: 42) == 42
