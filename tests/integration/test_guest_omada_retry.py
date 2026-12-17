@@ -332,7 +332,7 @@ async def test_guest_confirmation_is_written_once_per_continuous_generation(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["login", "lost", "denied"])
+@pytest.mark.parametrize("failure", ["login", "lost", "denied", "server_envelope"])
 async def test_only_uncertain_dispatched_failure_keeps_cleanup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
@@ -345,6 +345,8 @@ async def test_only_uncertain_dispatched_failure_keeps_cleanup(
         writes += 1
         if failure == "denied":
             return httpx.Response(401)
+        if failure == "server_envelope":
+            return httpx.Response(200, json={"errorCode": 503})
         raise httpx.ReadTimeout("reply lost", request=request)
 
     async def authenticate(client: OmadaClient) -> None:
@@ -367,7 +369,9 @@ async def test_only_uncertain_dispatched_failure_keeps_cleanup(
         assert await _submit_code(guest, "POST", "BOUNDARY1") == 502
         _assert_unconsumed(engine, "BOUNDARY1")
         with Session(engine) as session:
-            assert len(session.exec(select(CaptiveRevokeJob)).all()) == int(failure == "lost")
+            assert len(session.exec(select(CaptiveRevokeJob)).all()) == int(
+                failure in {"lost", "server_envelope"}
+            )
         _, report = read_settings(engine)
         assert report is not None and report.state == "unavailable"
     assert writes == int(failure != "login")

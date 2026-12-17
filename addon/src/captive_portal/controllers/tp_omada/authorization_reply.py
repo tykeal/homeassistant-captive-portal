@@ -58,6 +58,8 @@ def require_authorization(payload: dict[str, Any]) -> dict[str, Any]:
         raise OmadaAuthorizationUnconfirmed("Missing or invalid authorization code")
     if code == 401:
         raise OmadaAuthenticationError("Controller authentication failed", status_code=401)
+    if 500 <= code < 600:
+        raise OmadaAuthorizationTransportError("Controller did not complete authorization")
     if code != 0:
         raise OmadaClientError("Controller refused authorization")
     result = payload.get("result")
