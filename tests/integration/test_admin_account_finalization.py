@@ -16,7 +16,10 @@ from sqlmodel import Session
 
 from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.security import session_middleware
-from captive_portal.security.session_middleware import apply_runtime_session_config
+from captive_portal.security.session_middleware import (
+    apply_runtime_session_config,
+    refresh_runtime_session_config,
+)
 from tests.integration.admin_account_harness import ACCOUNTS, account_listener, staff_client
 
 
@@ -90,9 +93,9 @@ async def test_busy_writer_returns_safe_unavailable_without_revoking(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("cancel", [True, False])
+@pytest.mark.parametrize("compete", ["cancel", "logout", "refresh"])
 async def test_admitted_revocation_survives_missing_local_cleanup(
-    tmp_path: Path, cancel: bool, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, compete: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Once committed, the generation fences old sessions even without local purging."""
     roles = {"willow": AdminRole.ADMIN, "cedar": AdminRole.AUDITOR}
@@ -103,16 +106,30 @@ async def test_admitted_revocation_survives_missing_local_cleanup(
     ):
         state = admin.app.state
         cookie = cedar.cookies["session_id"]
+        initiating = willow.cookies["session_id"]
         purges: list[UUID] = []
         monkeypatch.setattr(state.session_store, "purge_account", purges.append)
         loop = asyncio.get_running_loop()
         committing = asyncio.Event()
+        contending = asyncio.Event()
         resume = Event()
+        contender: asyncio.Task[None] | None = None
 
         def pause(_conn: Any) -> None:
             """Pause the already-admitted commit while it owns the finalization gate."""
             loop.call_soon_threadsafe(committing.set)
             assert resume.wait(5)
+
+        def compete_for_gate() -> None:
+            """Logout or publish timeouts only after the admitted writer finishes."""
+            loop.call_soon_threadsafe(contending.set)
+            if compete == "logout":
+                assert state.session_store.delete(initiating)
+            else:
+                refresh_runtime_session_config(state, 5, 8)
+            with Session(state.db_engine) as db:
+                after = db.get(AdminUser, ids["cedar"])
+                assert after is not None and after.session_generation == 2
 
         event.listen(state.db_engine, "commit", pause)
         task = asyncio.create_task(
@@ -120,17 +137,23 @@ async def test_admitted_revocation_survives_missing_local_cleanup(
         )
         try:
             await asyncio.wait_for(committing.wait(), 3)
-            if cancel:
+            if compete == "cancel":
                 task.cancel()
                 await asyncio.sleep(0)
+            else:
+                contender = asyncio.create_task(asyncio.to_thread(compete_for_gate))
+                await asyncio.wait_for(contending.wait(), 3)
+                assert not contender.done()
         finally:
             resume.set()
             try:
-                if cancel:
+                if compete == "cancel":
                     with pytest.raises(asyncio.CancelledError):
                         await task
                 else:
                     assert (await task).status_code == 200
+                    assert contender is not None
+                    await contender
             finally:
                 event.remove(state.db_engine, "commit", pause)
         assert purges == [ids["cedar"]]

@@ -5,6 +5,7 @@
 
 import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from captive_portal.models.admin_user import AdminUser
 from captive_portal.models.audit_log import AuditLog
 from captive_portal.security import password_hashing
 from captive_portal.security.password_hashing import hash_password
+from captive_portal.services import admin_account_service
 from tests.integration.omada_reload_harness import listeners
 
 
@@ -117,10 +119,16 @@ class TestAdminAuthLoginLogout:
     """Test admin authentication login and logout flows."""
 
     def test_only_successful_sign_in_records_history(
-        self, client: TestClient, admin_user: Any, db_session: Session
+        self,
+        client: TestClient,
+        admin_user: Any,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Legacy credentials still work and failed attempts leave login history alone."""
         endpoint = "/api/admin/auth/login"
+        now = datetime.now(UTC)
+        monkeypatch.setattr(admin_account_service, "utc_now", lambda: now)
         assert (
             client.post(
                 endpoint, json={"username": "testadmin", "password": "incorrect"}
@@ -138,6 +146,7 @@ class TestAdminAuthLoginLogout:
         db_session.refresh(admin_user)
         first = admin_user.last_login_utc
         assert first is not None
+        now += timedelta(minutes=1)
         assert (
             client.post(
                 endpoint, json={"username": "testadmin", "password": "SecureP@ss123"}
@@ -145,7 +154,17 @@ class TestAdminAuthLoginLogout:
             == 200
         )
         db_session.refresh(admin_user)
-        assert admin_user.last_login_utc > first
+        later = admin_user.last_login_utc
+        assert later > first
+        now -= timedelta(minutes=2)
+        assert (
+            client.post(
+                endpoint, json={"username": "testadmin", "password": "SecureP@ss123"}
+            ).status_code
+            == 200
+        )
+        db_session.refresh(admin_user)
+        assert admin_user.last_login_utc == later
 
     def test_login_success_returns_session_cookie(
         self, client: TestClient, admin_user: Any

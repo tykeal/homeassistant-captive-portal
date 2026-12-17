@@ -65,6 +65,43 @@ async def test_bootstrap_create_policy_parity(
 
 
 @pytest.mark.asyncio
+async def test_profile_edit_preserves_legacy_duplicates_and_staff_sessions(tmp_path: Path) -> None:
+    """Unrelated edits tolerate historic emails, and demotion alone doesn't sign staff out."""
+    roles = {"willow": AdminRole.ADMIN, "cedar": AdminRole.ADMIN, "brook": AdminRole.VIEWER}
+    async with (
+        account_listener(tmp_path / "legacy-emails.sqlite", roles) as (admin, ids),
+        staff_client(admin, "willow") as willow,
+        staff_client(admin, "cedar") as cedar,
+    ):
+        with Session(admin.app.state.db_engine) as db:
+            row = db.get(AdminUser, ids["cedar"])
+            assert row is not None
+            row.email = "brook@example.com"
+            db.commit()
+        demoted = await willow.patch(f"{ACCOUNTS}/{ids['cedar']}", json={"role": "auditor"})
+        assert demoted.status_code == 200 and demoted.json()["email"] == "brook@example.com"
+        assert (await cedar.get(ACCOUNTS)).status_code == 403
+        assert (await cedar.get("/api/grants/")).status_code == 200
+        assert (await cedar.get("/grants")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_self_deactivation_clears_cookies_with_an_active_peer(tmp_path: Path) -> None:
+    """Commit first, clear both initiating cookies, and leave the peer eligible."""
+    roles = {"willow": AdminRole.ADMIN, "cedar": AdminRole.ADMIN}
+    async with (
+        account_listener(tmp_path / "self-disable.sqlite", roles) as (admin, ids),
+        staff_client(admin, "willow") as willow,
+        staff_client(admin, "cedar") as cedar,
+    ):
+        disabled = await willow.patch(f"{ACCOUNTS}/{ids['willow']}", json={"active": False})
+        assert disabled.status_code == 200 and not disabled.json()["active"]
+        assert "session_id" not in willow.cookies and "csrftoken" not in willow.cookies
+        assert (await willow.get("/api/grants/")).status_code == 401
+        assert (await cedar.get(ACCOUNTS)).status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_generation_survives_reactivation_and_username_recreation(tmp_path: Path) -> None:
     """Reactivation or reuse of a username must never revive already-issued cookies."""
     roles = {"willow": AdminRole.ADMIN, "cedar": AdminRole.AUDITOR}
