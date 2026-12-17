@@ -35,7 +35,7 @@ def has_revocation_fence(session: Session, mac: str, *, exclude: UUID | None = N
     return session.exec(select(revocation_fence(mac, exclude=exclude))).one()
 
 
-def due_job_ids(engine: Engine, now: datetime) -> list[UUID]:
+def due_job_ids(engine: Engine, now: datetime, *, limit: int = 50) -> list[UUID]:
     """Find a bounded batch without acquiring the writer lock on idle passes."""
     other_job = aliased(CaptiveRevokeJob)
     other_owner = (
@@ -65,7 +65,7 @@ def due_job_ids(engine: Engine, now: datetime) -> list[UUID]:
                     .exists(),
                 )
                 .order_by(col(CaptiveRevokeJob.due_utc), col(CaptiveRevokeJob.id))
-                .limit(50)
+                .limit(limit)
             ).all()
         )
 
@@ -157,6 +157,14 @@ def finish_job(
                 job.claim_until = None
                 job.target_json = ""
             else:
+                pending = session.get(AccessGrant, job.id)
+                if (
+                    pending is not None
+                    and pending.status == GrantStatus.PENDING
+                    and pending.reservation_deadline_utc is not None
+                    and pending.reservation_deadline_utc.replace(tzinfo=UTC) <= now
+                ):
+                    session.delete(pending)
                 session.delete(job)
         else:
             # Keep the admission fence but let older due work through first.

@@ -29,6 +29,7 @@ from captive_portal.services.captive_revoke_target import CaptiveRevokeTarget
 from captive_portal.utils.network_utils import validate_mac_address
 
 logger = logging.getLogger("captive_portal.grant_expiry")
+_MAX_PARALLEL_REVOKES = 8
 
 
 async def run_revocation_db[**P, T](
@@ -72,12 +73,13 @@ async def _revoke(job: CaptiveRevokeJob) -> bool:
 
 
 async def reconcile_captive_revocations(engine: Engine) -> int:
-    """Retry due work without keeping a SQLite transaction open during network I/O."""
-    expired = 0
-    for job_id in await run_revocation_db(due_job_ids, engine, datetime.now(UTC)):
-        _, count = await try_captive_revocation(engine, job_id)
-        expired += count
-    return expired
+    """Run one bounded wave; one slow backend must not serialize the entire queue."""
+    jobs = await run_revocation_db(
+        due_job_ids, engine, datetime.now(UTC), limit=_MAX_PARALLEL_REVOKES
+    )
+    async with asyncio.TaskGroup() as wave:
+        tasks = [wave.create_task(try_captive_revocation(engine, job_id)) for job_id in jobs]
+    return sum(task.result()[1] for task in tasks)
 
 
 async def try_captive_revocation(engine: Engine, job_id: UUID) -> tuple[bool, int]:

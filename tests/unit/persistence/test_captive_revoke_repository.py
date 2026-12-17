@@ -115,3 +115,34 @@ def test_failing_batch_does_not_starve_later_jobs(tmp_path: Path, timed_out: boo
             assert has_revocation_fence(session, old[0].mac)
     finally:
         engine.dispose()
+
+
+def test_confirmed_cleanup_removes_only_its_abandoned_pending_grant(tmp_path: Path) -> None:
+    """A restart leaves no permanently pending row once controller cleanup succeeds."""
+    engine = create_listener_engine(f"sqlite:///{tmp_path / 'abandoned.sqlite'}")
+    now = datetime.now(UTC)
+    grant_ids = (uuid4(), uuid4())
+    try:
+        init_db(engine)
+        with Session(engine) as session:
+            for grant_id in grant_ids:
+                session.add(
+                    AccessGrant(
+                        id=grant_id,
+                        mac=_MAC,
+                        device_id=_MAC,
+                        start_utc=now,
+                        end_utc=now + timedelta(minutes=5),
+                        reservation_deadline_utc=now,
+                    )
+                )
+            session.add(CaptiveRevokeJob(id=grant_ids[0], mac=_MAC, target_json="{}", due_utc=now))
+            session.commit()
+        claim = claim_job(engine, grant_ids[0], now)
+        assert claim is not None
+        assert finish_job(engine, claim, confirmed=True, now=now) == 0
+        with Session(engine) as session:
+            assert session.get(AccessGrant, grant_ids[0]) is None
+            assert session.get(AccessGrant, grant_ids[1]) is not None
+    finally:
+        engine.dispose()
