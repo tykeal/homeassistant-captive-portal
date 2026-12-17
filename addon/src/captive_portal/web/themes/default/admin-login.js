@@ -16,6 +16,13 @@ function hideError() {
     errorDiv.classList.add('hidden');
 }
 
+function credentialError(status, fallback) {
+    if (status === 429) return 'Too many attempts. Wait a minute and try again.';
+    if (status === 503) return 'Sign-in service temporarily unavailable. Try again.';
+    if (status === 413) return 'The submitted credentials are too long.';
+    return fallback;
+}
+
 async function checkAuthStatus() {
     try {
         const resp = await fetch(rootPath + '/api/admin/auth/status');
@@ -37,7 +44,8 @@ loginForm.addEventListener('submit', async function(e) {
     hideError();
 
     const username = document.getElementById('username').value;
-    const password = document.getElementById('password').value;
+    const field = document.getElementById('password');
+    const password = field.value;
 
     try {
         const resp = await fetch(rootPath + '/api/admin/auth/login', {
@@ -49,11 +57,12 @@ loginForm.addEventListener('submit', async function(e) {
         if (resp.ok) {
             window.location.href = rootPath + '/admin/portal-settings/';
         } else {
-            const data = await resp.json();
-            showError(data.detail || 'Invalid username or password');
+            showError(credentialError(resp.status, 'Invalid username or password.'));
         }
     } catch (err) {
         showError('Unable to connect. Please try again.');
+    } finally {
+        field.value = '';
     }
 });
 
@@ -63,10 +72,11 @@ setupForm.addEventListener('submit', async function(e) {
 
     const username = document.getElementById('setup-username').value;
     const email = document.getElementById('setup-email').value;
-    const password = document.getElementById('setup-password').value;
-    const confirm = document.getElementById('setup-confirm').value;
+    const field = document.getElementById('setup-password');
+    const confirmation = document.getElementById('setup-confirm');
+    const password = field.value;
 
-    if (password !== confirm) {
+    if (password !== confirmation.value) {
         showError('Passwords do not match.');
         return;
     }
@@ -80,8 +90,12 @@ setupForm.addEventListener('submit', async function(e) {
         });
 
         if (!bootstrapResp.ok) {
-            const data = await bootstrapResp.json();
-            showError(data.detail || 'Failed to create admin account.');
+            if (bootstrapResp.status === 409) {
+                window.location.reload();
+                return;
+            }
+            showError(credentialError(bootstrapResp.status,
+                'Check the account fields and password requirements, then try again.'));
             return;
         }
 
@@ -100,6 +114,9 @@ setupForm.addEventListener('submit', async function(e) {
         }
     } catch (err) {
         showError('Unable to connect. Please try again.');
+    } finally {
+        field.value = '';
+        confirmation.value = '';
     }
 });
 
