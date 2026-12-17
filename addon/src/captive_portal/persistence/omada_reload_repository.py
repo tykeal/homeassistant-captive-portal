@@ -76,9 +76,58 @@ def publish_guest_status(
         token = prior.runtime_generation if prior is not None else None
         if revision != report.settings_revision or token != expected_token:
             return False
+        if not _carry_confirmation(prior, report, datetime.now(UTC)):
+            return False
         session.merge(report)
         session.commit()
         return True
+
+
+def _carry_confirmation(
+    prior: OmadaGuestStatus | None, report: OmadaGuestStatus, now: datetime
+) -> bool:
+    """Keep confirmation only for continuous, unexpired checked evidence."""
+    report.access_confirmed = False
+    if report.state != "applied":
+        return True
+    if not _fresh_applied(report, now):
+        return False
+    if prior is None or prior.runtime_generation != report.runtime_generation:
+        return True
+    if prior.settings_revision != report.settings_revision or not _fresh_applied(prior, now):
+        return False
+    report.access_confirmed = prior.access_confirmed
+    return True
+
+
+def confirm_guest_access(
+    session: Session, *, revision: int, generation: str, now: datetime
+) -> bool:
+    """Record a positive guest authorization inside the caller's grant transaction.
+
+    The caller must hold the SQLite writer lock and invoke this only for positive
+    controller confirmation on the guest listener. A mismatch does not prevent
+    an otherwise valid grant from finalizing, and this function never commits or
+    extends the report's freshness.
+    """
+    config = session.get(OmadaConfig, 1, populate_existing=True)
+    if config is None or config.settings_revision != revision:
+        return False
+    report = session.get(OmadaGuestStatus, 1, populate_existing=True)
+    if (
+        report is None
+        or report.settings_revision != revision
+        or report.runtime_generation != generation
+        or not _fresh_applied(report, now)
+    ):
+        return False
+    report.access_confirmed = True
+    return True
+
+
+def _fresh_applied(report: OmadaGuestStatus, now: datetime) -> bool:
+    """Require applied status within its check's UTC lease."""
+    return report.state == "applied" and _recent(report.last_checked_utc, now, FRESHNESS)
 
 
 def _recent(timestamp: datetime | None, now: datetime, limit: timedelta) -> bool:
@@ -98,7 +147,7 @@ def guest_display_state(config: OmadaConfig, report: OmadaGuestStatus | None, no
     if report.state == "pending":
         return "pending" if pending else "unavailable"
     if report.state == "applied":
-        if not _recent(report.last_checked_utc, now, FRESHNESS):
+        if not _fresh_applied(report, now):
             return "unavailable"
         return "confirmed" if report.access_confirmed else "applied"
     if report.state in {"not_configured", "disabled"}:
