@@ -117,6 +117,74 @@ def test_failing_batch_does_not_starve_later_jobs(tmp_path: Path, timed_out: boo
         engine.dispose()
 
 
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_failed_cleanup_does_not_block_same_device_expiry(tmp_path: Path, timed_out: bool) -> None:
+    """Keep admission fenced while allowing a different pinned target to expire."""
+    url = f"sqlite:///{tmp_path / 'same-device.sqlite'}"
+    first, second = create_listener_engine(url), create_listener_engine(url)
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    abandoned_id, expiry_id = uuid4(), uuid4()
+    try:
+        init_db(first)
+        with Session(first) as session:
+            session.add(
+                AccessGrant(
+                    id=expiry_id,
+                    mac=_MAC,
+                    device_id=_MAC,
+                    start_utc=now - timedelta(minutes=5),
+                    end_utc=now,
+                    status=GrantStatus.ACTIVE,
+                )
+            )
+            session.add_all(
+                [
+                    CaptiveRevokeJob(
+                        id=abandoned_id,
+                        mac=_MAC,
+                        target_json='{"controller":"first"}',
+                        due_utc=now - timedelta(seconds=5),
+                    ),
+                    CaptiveRevokeJob(
+                        id=expiry_id,
+                        mac=_MAC,
+                        target_json='{"controller":"second"}',
+                        due_utc=now,
+                        expiry=True,
+                    ),
+                ]
+            )
+            session.commit()
+
+        abandoned = claim_job(first, abandoned_id, now)
+        assert abandoned is not None
+        assert due_job_ids(second, now) == []
+        assert claim_job(second, expiry_id, now) is None
+        if not timed_out:
+            failed_at = now + timedelta(seconds=1)
+            assert finish_job(first, abandoned, confirmed=False, now=failed_at) == 0
+
+        later = now + timedelta(seconds=21 if timed_out else 2)
+        assert due_job_ids(second, later, limit=1) == [expiry_id]
+        expiry = claim_job(second, expiry_id, later)
+        assert expiry is not None
+        assert claim_job(first, abandoned_id, later) is None
+        assert finish_job(first, abandoned, confirmed=True, now=later) is None
+        assert finish_job(second, expiry, confirmed=True, now=later) == 1
+        with Session(first) as session:
+            grant = session.get(AccessGrant, expiry_id)
+            assert grant is not None and grant.status == GrantStatus.EXPIRED
+            assert has_revocation_fence(session, _MAC)
+        retry = claim_job(first, abandoned_id, later)
+        assert retry is not None
+        assert finish_job(first, retry, confirmed=True, now=later) == 0
+        with Session(second) as session:
+            assert not has_revocation_fence(session, _MAC)
+    finally:
+        first.dispose()
+        second.dispose()
+
+
 def test_confirmed_cleanup_removes_only_its_abandoned_pending_grant(tmp_path: Path) -> None:
     """A restart leaves no permanently pending row once controller cleanup succeeds."""
     engine = create_listener_engine(f"sqlite:///{tmp_path / 'abandoned.sqlite'}")

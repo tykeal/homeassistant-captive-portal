@@ -20,31 +20,36 @@ REVOKE_SECONDS = 12
 _OWNER_LIFETIME = timedelta(seconds=20)
 
 
-def revocation_fence(mac: str, *, exclude: UUID | None = None) -> Exists:
-    """Provide an indexed device fence predicate for the caller's transaction."""
-    statement = select(CaptiveRevokeJob.id).where(
-        col(CaptiveRevokeJob.mac) == mac, col(CaptiveRevokeJob.claim).is_not(None)
+def revocation_fence(mac: str) -> Exists:
+    """Keep admission fenced until cleanup is confirmed, even between attempts."""
+    return (
+        select(CaptiveRevokeJob.id)
+        .where(col(CaptiveRevokeJob.mac) == mac, col(CaptiveRevokeJob.claim).is_not(None))
+        .exists()
     )
-    if exclude is not None:
-        statement = statement.where(col(CaptiveRevokeJob.id) != exclude)
-    return statement.exists()
 
 
-def has_revocation_fence(session: Session, mac: str, *, exclude: UUID | None = None) -> bool:
+def has_revocation_fence(session: Session, mac: str) -> bool:
     """Prevent same-device dispatch until the claimed revocation is acknowledged."""
-    return session.exec(select(revocation_fence(mac, exclude=exclude))).one()
+    return session.exec(select(revocation_fence(mac))).one()
+
+
+def _other_owners(
+    mac: str | Mapped[str], job_id: UUID | Mapped[UUID], now: datetime
+) -> SelectOfScalar[UUID]:
+    """Find another device revoke with live I/O ownership, not a retained fence."""
+    other_job = aliased(CaptiveRevokeJob)
+    return select(other_job.id).where(
+        col(other_job.mac) == mac,
+        col(other_job.id) != job_id,
+        col(other_job.claim_until) > now,
+    )
 
 
 def due_job_ids(engine: Engine, now: datetime, *, limit: int = 50) -> list[UUID]:
     """Find a bounded batch without acquiring the writer lock on idle passes."""
-    other_job = aliased(CaptiveRevokeJob)
     other_owner = (
-        select(other_job.id)
-        .where(
-            col(other_job.mac) == col(CaptiveRevokeJob.mac),
-            col(other_job.id) != col(CaptiveRevokeJob.id),
-            col(other_job.claim).is_not(None),
-        )
+        _other_owners(col(CaptiveRevokeJob.mac), col(CaptiveRevokeJob.id), now)
         .correlate(CaptiveRevokeJob)
         .exists()
     )
@@ -95,7 +100,10 @@ def claim_job(engine: Engine, job_id: UUID, now: datetime) -> CaptiveRevokeJob |
         ):
             return None
         live = session.exec(_live_grants(job.mac, now).limit(1)).first()
-        if has_revocation_fence(session, job.mac, exclude=job.id) or live is not None:
+        if (
+            live is not None
+            or session.exec(select(_other_owners(job.mac, job.id, now).exists())).one()
+        ):
             return None
         job.claim = uuid4()
         job.claim_until = now + _OWNER_LIFETIME
@@ -129,7 +137,7 @@ def request_revocation(
 def finish_job(
     engine: Engine, owned: CaptiveRevokeJob, *, confirmed: bool, now: datetime
 ) -> int | None:
-    """Only the current owner can release its network fence after confirmation."""
+    """Release the live lease on failure and clear the admission fence on confirmation."""
     with Session(engine) as session:
         session.connection().exec_driver_sql("BEGIN IMMEDIATE")
         job = session.get(CaptiveRevokeJob, owned.id)

@@ -113,8 +113,11 @@ retryable, not an existing active grant.
   A confirmed expiry or manual revoke discards the copied credential and
   retains only a receipt so duplicate manual actions do not guess a new target.
   Login failures before dispatch do not keep an abandoned-attempt job.
-  Failed or interrupted revokes retain their device fence but rotate behind
-  already-due work so an unavailable controller cannot starve the whole queue.
+  Failed or interrupted revokes retain the device admission fence but rotate
+  behind already-due work, including work for the same device pinned to another
+  controller. Only a live revoke lease serializes network work for that device;
+  another job may claim it after that lease is released or expires, provided
+  there is still no live authorization or reservation.
 - Disable captures one expiry-only copy of the preceding enabled settings
   in the same commit, even if the disable form clears its connection fields.
   Existing grants without a pin use that copy during normal expiry and
