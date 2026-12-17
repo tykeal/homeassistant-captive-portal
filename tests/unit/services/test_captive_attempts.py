@@ -52,6 +52,28 @@ def _untouched(engine: Engine) -> None:
         assert voucher.redeemed_count == 0
 
 
+def test_voucher_reservation_reads_voucher_and_capacity_together(engine: Engine) -> None:
+    """Keep the request's critical writer interval to two indexed reads."""
+    from captive_portal.services.captive_attempt_service import CaptiveAttemptService
+
+    reads = 0
+
+    def count_reads(*args: object) -> None:
+        """Count SELECTs run by the real reservation transaction."""
+        nonlocal reads
+        if str(args[2]).lstrip().startswith("SELECT"):
+            reads += 1
+
+    event.listen(engine, "before_cursor_execute", count_reads)
+    try:
+        grant = CaptiveAttemptService(engine).reserve_voucher(_CODE, _MAC, revision=1)
+    finally:
+        event.remove(engine, "before_cursor_execute", count_reads)
+    assert grant.status == GrantStatus.PENDING
+    assert reads == 2  # Voucher/capacity and checked settings/device fence.
+    _untouched(engine)
+
+
 @pytest.mark.parametrize("mac", [_MAC, _OTHER_MAC])
 def test_voucher_last_slot_is_reserved_across_connections(engine: Engine, mac: str) -> None:
     """An identical or competing device cannot reserve the same final slot."""

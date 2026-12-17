@@ -95,10 +95,9 @@ def _eligible_voucher(voucher: Voucher | None, now: datetime) -> Voucher:
 
 
 def _available_slot(
-    repository: AccessGrantRepository, voucher: Voucher, mac: str, now: datetime
+    repository: AccessGrantRepository, voucher: Voucher, now: datetime, counted: int, duplicate: int
 ) -> None:
     """Distinguish a real duplicate or device limit from a temporary lease."""
-    counted, duplicate = repository.voucher_reservation_state(voucher.code, mac, now)
     if duplicate == 2:
         raise VoucherRedemptionError("Your device is already authorized with this code.")
     if duplicate == 1:
@@ -229,8 +228,12 @@ class CaptiveAttemptService:
         """Reserve a voucher slot without consuming it."""
         with self._writer() as session:
             now = self.clock()
-            voucher = _eligible_voucher(session.get(Voucher, code), now)
-            _available_slot(AccessGrantRepository(session), voucher, mac, now)
+            repository = AccessGrantRepository(session)
+            candidate, counted, duplicate = repository.voucher_reservation_state(
+                code, mac, now
+            ) or (None, 0, 0)
+            voucher = _eligible_voucher(candidate, now)
+            _available_slot(repository, voucher, now, counted, duplicate)
             config = _check_revision(
                 session, revision, generation, now, mac if revoke_target is not None else None
             )
