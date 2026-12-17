@@ -72,6 +72,10 @@ class AuditService:
         self.audit_repo.commit()
         return entry
 
+    def stage(self, entry: AuditLog) -> None:
+        """Append a prebuilt audit event without taking ownership of the transaction."""
+        self.audit_repo.append(entry)
+
     async def log_voucher_created(
         self,
         actor: str,

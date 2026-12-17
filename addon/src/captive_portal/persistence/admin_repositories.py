@@ -48,6 +48,10 @@ class AdminUserRepository(BaseRepository[AdminUser]):
 class AuditLogRepository(BaseRepository[AuditLog]):
     """Repository for AuditLog entities (append-only)."""
 
+    def append(self, entry: AuditLog) -> None:
+        """Stage a row for the existing transaction without committing."""
+        self.session.add(entry)
+
     def get_model_class(self) -> type[AuditLog]:
         """Return AuditLog model class."""
         return AuditLog
