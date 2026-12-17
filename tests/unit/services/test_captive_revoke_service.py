@@ -3,13 +3,20 @@
 """Verify that expiry shutdown drains in-flight offloaded SQLite operations."""
 
 import asyncio
-from datetime import datetime
+import logging
+from datetime import UTC, datetime, timedelta
 from threading import Event
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.engine import Engine
+from sqlmodel import Session, select
 
+from captive_portal.config import omada_config
+from captive_portal.controllers.tp_omada.adapter_factory import OmadaRuntimeConfig
+from captive_portal.models.access_grant import AccessGrant, GrantStatus
+from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
+from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.services import captive_revoke_service
 from captive_portal.services.captive_revoke_service import run_revocation_db
 
@@ -80,3 +87,51 @@ async def test_slow_target_does_not_block_the_other_jobs_in_one_bounded_wave(
         release.set()
         assert await task == 7
     assert seen == set(jobs[:8])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("available", [True, False])
+async def test_retained_expiry_prepares_one_bounded_wave_without_revoking(
+    db_engine: Engine, monkeypatch: pytest.MonkeyPatch, available: bool
+) -> None:
+    """Resolve the retained backend once and let the normal worker send every revoke."""
+    now = datetime.now(UTC)
+    grants = [
+        AccessGrant(
+            id=uuid4(),
+            device_id=f"device-{index}",
+            mac=f"AA:BB:CC:DD:EE:{index:02X}",
+            start_utc=now - timedelta(hours=2),
+            end_utc=now - timedelta(hours=1),
+            status=GrantStatus.ACTIVE,
+        )
+        for index in range(10)
+    ]
+    ids = [grant.id for grant in grants]
+    with Session(db_engine) as session:
+        session.add_all(grants)
+        session.commit()
+    checks = 0
+
+    async def check(_config: OmadaConfig, _logger: logging.Logger) -> OmadaRuntimeConfig:
+        """A stalled retained target cannot trigger repeated preparation checks."""
+        nonlocal checks
+        checks += 1
+        if not available:
+            raise TimeoutError
+        return OmadaRuntimeConfig(
+            selected_backend="legacy",
+            selection_reason="fake",
+            base_url="https://controller.example.test",
+            controller_id="0123456789ab",
+            site_name="Default",
+            verify_ssl=True,
+        )
+
+    monkeypatch.setattr(omada_config, "build_omada_config", check)
+    await captive_revoke_service.queue_retained_expiries(db_engine, OmadaConfig(), ids)
+    assert checks == 1
+    with Session(db_engine) as session:
+        jobs = session.exec(select(CaptiveRevokeJob)).all()
+        assert {job.id for job in jobs} == (set(ids[:8]) if available else set())
+        assert all(job.claim is None for job in jobs)

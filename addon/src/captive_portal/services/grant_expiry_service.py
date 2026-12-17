@@ -26,8 +26,8 @@ from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
 from captive_portal.persistence.omada_reload_repository import read_disabled_expiry_settings
 from captive_portal.services.captive_revoke_service import (
+    queue_retained_expiries,
     reconcile_captive_revocations,
-    revoke_retained_grant,
     run_revocation_db,
 )
 
@@ -97,10 +97,9 @@ class GrantExpiryService:
         Returns:
             Number of grants marked expired.
         """
-        pinned_expired = await reconcile_captive_revocations(self.engine)
         due_grants = await run_revocation_db(self._load_due_grants)
         if not due_grants:
-            return pinned_expired
+            return await reconcile_captive_revocations(self.engine)
         expired_ids: list[UUID] = []
         adapter = self._build_adapter()
         retained = (
@@ -109,10 +108,9 @@ class GrantExpiryService:
             else None
         )
         if retained is not None:
-            for grant in due_grants:
-                _, count = await revoke_retained_grant(self.engine, grant.id)
-                pinned_expired += count
-            return pinned_expired
+            await queue_retained_expiries(self.engine, retained, [grant.id for grant in due_grants])
+            return await reconcile_captive_revocations(self.engine)
+        pinned_expired = await reconcile_captive_revocations(self.engine)
         for grant in due_grants:
             if await self._revoke_due_grant(grant, adapter):
                 expired_ids.append(grant.id)

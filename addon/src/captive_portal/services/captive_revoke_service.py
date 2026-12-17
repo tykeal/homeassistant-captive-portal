@@ -15,8 +15,9 @@ from sqlmodel import Session
 from captive_portal.config import omada_config
 from captive_portal.controllers.tp_omada.base_client import OmadaClientError
 from captive_portal.controllers.tp_omada.dependencies import build_omada_adapter
-from captive_portal.models.access_grant import AccessGrant
+from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
+from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.persistence.captive_revoke_repository import (
     REVOKE_SECONDS,
     claim_job,
@@ -109,36 +110,15 @@ async def revoke_retained_grant(engine: Engine, grant_id: UUID) -> tuple[bool | 
         config = await run_revocation_db(read_disabled_expiry_settings, engine)
         if config is None:
             return None, 0
-        runtime = await omada_config.build_omada_config(config, logger)
-        if runtime is None:
+        target = await _retained_target(config)
+        if target is None:
             return False, 0
         grant = await run_revocation_db(_load_grant, engine, grant_id)
         if grant is None:
             return False, 0
-        try:
-            mac = validate_mac_address(grant.mac)
-        except ValueError:
+        fallback = _fallback_job(grant, target, now)
+        if fallback is None:
             return False, 0
-        target = CaptiveRevokeTarget(
-            backend=runtime.selected_backend,
-            base_url=runtime.base_url,
-            controller_id=runtime.controller_id,
-            site_name=runtime.site_name,
-            openapi_site_id=runtime.site_cache.site_id if runtime.site_cache is not None else None,
-            verify_ssl=runtime.verify_ssl,
-            gateway_mac=grant.omada_gateway_mac,
-            ap_mac=grant.omada_ap_mac,
-            vid=grant.omada_vid,
-            ssid_name=grant.omada_ssid_name,
-            radio_id=grant.omada_radio_id,
-        ).with_credentials(config)
-        fallback = CaptiveRevokeJob(
-            id=grant.id,
-            mac=mac,
-            target_json=target.model_dump_json(),
-            due_utc=now,
-            expiry=True,
-        )
         status = await run_revocation_db(
             request_revocation, engine, grant.id, now, fallback=fallback
         )
@@ -147,6 +127,77 @@ async def revoke_retained_grant(engine: Engine, grant_id: UUID) -> tuple[bool | 
     if status == "confirmed":
         return True, 0
     return await try_captive_revocation(engine, grant_id)
+
+
+async def queue_retained_expiries(engine: Engine, config: OmadaConfig, ids: list[UUID]) -> None:
+    """Prepare a bounded batch with one retained-settings check and no revoke I/O."""
+    target = await _retained_target(config)
+    if target is not None:
+        batch = ids[:_MAX_PARALLEL_REVOKES]
+        await run_revocation_db(_enqueue_expiries, engine, target, batch, datetime.now(UTC))
+
+
+async def _retained_target(config: OmadaConfig) -> CaptiveRevokeTarget | None:
+    """Resolve the retained backend and site once, within the normal operation budget."""
+    try:
+        async with asyncio.timeout(REVOKE_SECONDS):
+            runtime = await omada_config.build_omada_config(config, logger)
+    except (TimeoutError, OmadaClientError, ValueError, OSError, InvalidToken) as exc:
+        logger.warning("Retained Omada expiry check did not complete (%s)", type(exc).__name__)
+        return None
+    if runtime is None:
+        return None
+    return CaptiveRevokeTarget(
+        backend=runtime.selected_backend,
+        base_url=runtime.base_url,
+        controller_id=runtime.controller_id,
+        site_name=runtime.site_name,
+        openapi_site_id=runtime.site_cache.site_id if runtime.site_cache is not None else None,
+        verify_ssl=runtime.verify_ssl,
+    ).with_credentials(config)
+
+
+def _fallback_job(
+    grant: AccessGrant, target: CaptiveRevokeTarget, now: datetime
+) -> CaptiveRevokeJob | None:
+    """Attach the grant's recorded metadata without guessing a historical target."""
+    try:
+        mac = validate_mac_address(grant.mac)
+    except ValueError:
+        return None
+    pinned = target.model_copy(
+        update={
+            "gateway_mac": grant.omada_gateway_mac,
+            "ap_mac": grant.omada_ap_mac,
+            "vid": grant.omada_vid,
+            "ssid_name": grant.omada_ssid_name,
+            "radio_id": grant.omada_radio_id,
+        }
+    )
+    return CaptiveRevokeJob(
+        id=grant.id, mac=mac, target_json=pinned.model_dump_json(), due_utc=now, expiry=True
+    )
+
+
+def _enqueue_expiries(
+    engine: Engine, target: CaptiveRevokeTarget, ids: list[UUID], now: datetime
+) -> None:
+    """Insert only still-due unpinned grants and commit the batch together."""
+    with Session(engine) as session:
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        for grant_id in ids:
+            grant = session.get(AccessGrant, grant_id)
+            if (
+                grant is None
+                or grant.status != GrantStatus.ACTIVE
+                or grant.end_utc.replace(tzinfo=UTC) > now
+                or session.get(CaptiveRevokeJob, grant_id) is not None
+            ):
+                continue
+            job = _fallback_job(grant, target, now)
+            if job is not None:
+                session.add(job)
+        session.commit()
 
 
 def _load_grant(engine: Engine, grant_id: UUID) -> AccessGrant | None:
