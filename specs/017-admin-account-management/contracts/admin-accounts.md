@@ -40,10 +40,10 @@ details):
 | `403` | Signed-in non-admin at an Accounts boundary, invalid CSRF or self-removal. |
 | `404` | Unknown account UUID, after authorization for an account operation. |
 | `409` | Duplicate username/email, bootstrap already used, last-active-admin rule, or stale verified state (retry with current state). |
-| `413` | Credential request body exceeds the documented transport byte limit; rejected before JSON parsing. |
+| `413` | Credential JSON body exceeds 1 MiB (1,048,576 bytes); rejected before JSON parsing. |
 | `422` | Invalid/missing fields, forbidden edit keys, rejected new password, unchanged password or incorrect current password. |
 | `429` | Sign-in or current-password attempt budget exhausted. Generic message and `Retry-After` seconds; refused requests do not extend the cooldown. |
-| `503` | Account operation temporarily unavailable (writer/audit/storage or bounded credential worker contention); retry through the current page. |
+| `503` | Account operation temporarily unavailable (writer/audit/storage, or all four Argon2 waiting slots occupied or a two-second wait expired); retry through the current page. |
 
 For malformed JSON and schema failures use fixed safe details; never include
 Pydantic `input`, context, request cookies/headers, sensitive exception
@@ -52,6 +52,7 @@ authentication or CSRF do not partially change an account or revoke sessions.
 Rejected password changes do not renew idle activity. The request-body limit
 on sign-in, bootstrap, account creation and self-service rotation applies
 under ingress and standalone; it is distinct from new-password rules.
+See [legacy compatibility and rollout guidance](../research.md#password-policy-and-worker-limits).
 
 ## Admin UI
 

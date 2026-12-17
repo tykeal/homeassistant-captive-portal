@@ -52,6 +52,10 @@ mutation commit, holding it through commit and any store publication/purge.
 Both logout handlers delete under that same gate. After persisting timeout
 settings, runtime refresh uses the gate to apply the settings and clean up
 sessions atomically; it does not acquire a DB lock under the gate.
+The JSON and HTML logout handlers and the JSON and HTML timeout settings
+callers MUST await gate acquisition without blocking the event loop; use
+an async-safe bridge or offload the entire synchronized operation. A
+blocking mutex acquisition on the event-loop thread is not permitted.
 
 If logout has deleted the session, refreshed settings have expired it, or
 the clock is at or past expiry at the final check, deny without committing
