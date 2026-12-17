@@ -37,7 +37,7 @@ only after confirmation. No public reload route, IPC service, or secret store.
 | II. TDD | Red-Green-Refactor per change; no manual tests before green CI. | Pass: quickstart specifies deterministic red cases and retains coverage. |
 | III. UX and contracts | Existing HTML surfaces and auth boundaries. | Pass: independent admin test, checked settings and real authorization evidence; safe themed retry and no new route. |
 | IV. Performance | Keep existing budgets and avoid blocking async I/O. | Pass at design: bounded guest checks, narrow DB operations off the event loop, and no controller probe on the successful request path. Implementation must measure both budgets. |
-| V. Compliance | Docs-only planning; hooks, SPDX, DCO and atomic commits. | Pass at design: no task/code changes; implementation and task closure must remain separate commits. |
+| V. Compliance | Docs-only planning; hooks, SPDX, DCO and atomic commits. | Pass at design: no production changes; implementation and task closure must remain separate commits. |
 | VI. Phased development | Independent checkpoints with green CI. | Pass: implementation increments and gates below. |
 
 No exceptions or waivers. Preserve Home Assistant startup, RBAC/CSRF,
@@ -77,10 +77,24 @@ docs/{addon,admin_ui_walkthrough.md,troubleshooting.md}
 **Structure Decision**: Extend existing listener, persistence, controller
 and route boundaries. Store only process coordination metadata in the DB;
 keep runtime adapters and credential material in their existing trust
-boundaries. Admin/expiry keeps its existing runtime purpose and must never
-publish guest listener status. The admin app also serves the unified
-captive route; cover it with the same current-revision and confirmation
-rules without counting its outcomes as guest listener evidence.
+boundaries. Admin settings probes and grant expiry keep their existing
+runtime. The ingress app owns a separate captive runtime, refreshed by a
+bounded app-local checker supervised by its lifespan. It observes saved
+revisions and rechecks the effective backend using the same supported
+selection and freshness rules as the guest listener, including same-revision
+fallback, invalidation and recovery. It does not borrow the admin/expiry
+adapter or use an admin probe as evidence. Only the guest listener publishes
+guest status or confirmation; ingress authorization never updates either.
+
+Both captive form paths require a fresh checked snapshot matching the
+committed revision **and** the app's current effective backend, or return
+non-success without dispatch. Replace or invalidate the snapshot when
+backend selection changes even if the revision does not; a revision
+match alone is insufficient. GET and POST dispatch only with the admitted
+request-local snapshot, not an adapter acquired before admission.
+Keep safe read retries, but after an ambiguous authorization dispatch do
+not replay the write on the same or another backend without evidence that
+the prior attempt was not applied.
 
 ## Phases and Checkpoints
 
@@ -91,8 +105,13 @@ rules without counting its outcomes as guest listener evidence.
 - **Phase 2 — Handoff**: Generate `tasks.md` separately. Preserve the
   following independently testable implementation increments. End each with
   its automated checks green before manual validation or the next increment:
-  1. Atomic generation/intent persistence and scoped migration; guest
-     watcher, supported guest-side checks, and independent admin display
+  1. In Foundation Red, run real DB-backed routes in overlapping app
+     lifespans and verify the isolation test fails on pre-T008 behavior.
+     Require each app to use its own engine and remain usable after the
+     other app shuts down.
+     Then implement atomic generation/intent persistence and scoped
+     migration, wire app-local DB ownership, and add the guest watcher,
+     supported guest-side checks, and independent admin display
      (FR-001–004, FR-007). Check applied-but-unverified status on both backends
      before any guest authorization is attempted.
   2. Fail-closed unified authorization, confirmed grants and atomic voucher
