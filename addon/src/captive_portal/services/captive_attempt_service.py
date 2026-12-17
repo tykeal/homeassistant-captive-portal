@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import delete, update
+from sqlalchemy import bindparam, delete, update
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
@@ -33,6 +33,21 @@ from captive_portal.services.voucher_service import (
 
 RESERVATION_LIFETIME = timedelta(seconds=20)
 CONTROLLER_TIMEOUT_SECONDS = 12
+
+_ADMISSION_STATE = (
+    select(OmadaConfig, OmadaGuestStatus, revocation_fence(bindparam("device_mac")))
+    .outerjoin(OmadaGuestStatus, col(OmadaConfig.id) == col(OmadaGuestStatus.id))
+    .where(
+        col(OmadaConfig.id) == 1,
+        col(OmadaConfig.settings_revision) == bindparam("revision"),
+        col(OmadaConfig.intent) == "enabled",
+    )
+)
+_SCHEDULE_EXPIRY = (
+    update(CaptiveRevokeJob)
+    .where(col(CaptiveRevokeJob.id) == bindparam("owned_grant"))
+    .values(expiry=True, due_utc=bindparam("expiry_due"))
+)
 
 
 class LeaseBusy(Exception):
@@ -60,16 +75,9 @@ def _check_revision(
     session: Session, revision: int, generation: str | None, now: datetime, mac: str | None
 ) -> OmadaConfig:
     """Check committed settings and device ownership in the same indexed read."""
-    settings = (
-        col(OmadaConfig.id) == 1,
-        col(OmadaConfig.settings_revision) == revision,
-        col(OmadaConfig.intent) == "enabled",
-    )
-    fenced = revocation_fence(mac or "")
     checked = session.exec(
-        select(OmadaConfig, OmadaGuestStatus, fenced)
-        .outerjoin(OmadaGuestStatus, col(OmadaConfig.id) == col(OmadaGuestStatus.id))
-        .where(*settings)
+        _ADMISSION_STATE,
+        params={"revision": revision, "device_mac": mac or ""},
     ).first()
     if checked is None:
         raise StaleAdmission
@@ -111,9 +119,8 @@ def _available_slot(
         raise LeaseBusy
 
 
-def _live_reservation(session: Session, grant_id: UUID, now: datetime) -> AccessGrant:
+def _live_reservation(grant: AccessGrant | None, now: datetime) -> AccessGrant:
     """Return only the caller's unexpired, unfinalized captive reservation."""
-    grant = session.get(AccessGrant, grant_id)
     if (
         grant is None
         or grant.status != GrantStatus.PENDING
@@ -141,18 +148,20 @@ def _prepare_cleanup(
     )
 
 
-def _finalize_voucher(session: Session, grant: AccessGrant, code: str, now: datetime) -> None:
-    """Verify the original voucher still owns the lease and has capacity."""
+def _finalize_voucher(session: Session, grant_id: UUID, code: str, now: datetime) -> AccessGrant:
+    """Read the owned reservation and account the matching eligible voucher."""
+    state = AccessGrantRepository(session).voucher_finalization_state(code, grant_id)
+    if state is None:
+        raise LeaseLost
+    candidate, voucher, occupied = state
+    grant = _live_reservation(candidate, now)
     if grant.voucher_code != code:
         raise LeaseLost
-    state = AccessGrantRepository(session).voucher_finalization_state(code, now, grant.id)
-    if state is None:
-        raise VoucherRedemptionError("This code is no longer valid.")
-    voucher, occupied = state
-    _eligible_voucher(voucher, now)
+    voucher = _eligible_voucher(voucher, now)
     if occupied >= voucher.max_devices:
         raise VoucherDeviceLimitError("This code has reached its maximum number of devices.")
     account_voucher_use(voucher, now)
+    return grant
 
 
 class CaptiveAttemptService:
@@ -258,9 +267,10 @@ class CaptiveAttemptService:
         published = False
         with self._writer(cancelled) as session:
             now = self.clock()
-            grant = _live_reservation(session, attempt.id, now)
             if attempt.voucher_code is not None:
-                _finalize_voucher(session, grant, attempt.voucher_code, now)
+                grant = _finalize_voucher(session, attempt.id, attempt.voucher_code, now)
+            else:
+                grant = _live_reservation(session.get(AccessGrant, attempt.id), now)
             grant.status = GrantStatus.ACTIVE
             grant.reservation_deadline_utc = None
             grant.controller_grant_id = controller_grant_id
@@ -277,10 +287,10 @@ class CaptiveAttemptService:
                 )
             if success_audit is not None:
                 session.add(success_audit)
-            session.exec(
-                update(CaptiveRevokeJob)
-                .where(col(CaptiveRevokeJob.id) == grant.id)
-                .values(expiry=True, due_utc=_utc(grant.end_utc))
+            # The journal row is not loaded in this session. Use the same writer
+            # connection directly rather than running ORM synchronization/autoflush.
+            session.connection().execute(
+                _SCHEDULE_EXPIRY, {"owned_grant": grant.id, "expiry_due": _utc(grant.end_utc)}
             )
         if published and on_confirmation is not None:
             on_confirmation()

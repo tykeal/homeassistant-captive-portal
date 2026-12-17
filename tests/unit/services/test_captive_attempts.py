@@ -74,6 +74,33 @@ def test_voucher_reservation_reads_voucher_and_capacity_together(engine: Engine)
     _untouched(engine)
 
 
+def test_voucher_finalization_reads_lease_voucher_and_capacity_together(engine: Engine) -> None:
+    """Keep local confirmation to one indexed read before the atomic writes."""
+    from captive_portal.services.captive_attempt_service import CaptiveAttemptService
+
+    service = CaptiveAttemptService(engine)
+    grant = service.reserve_voucher(_CODE, _MAC, revision=1)
+    reads = 0
+
+    def count_reads(*args: object) -> None:
+        """Count SELECTs run by the real finalization transaction."""
+        nonlocal reads
+        if str(args[2]).lstrip().startswith("SELECT"):
+            reads += 1
+
+    event.listen(engine, "before_cursor_execute", count_reads)
+    try:
+        confirmed = service.finalize(grant, controller_grant_id="confirmed")
+    finally:
+        event.remove(engine, "before_cursor_execute", count_reads)
+    assert reads == 1
+    assert confirmed.status == GrantStatus.ACTIVE
+    assert confirmed.controller_grant_id == "confirmed"
+    with Session(engine) as session:
+        voucher = session.get(Voucher, _CODE)
+        assert voucher is not None and voucher.redeemed_count == 1
+
+
 @pytest.mark.parametrize("mac", [_MAC, _OTHER_MAC])
 def test_voucher_last_slot_is_reserved_across_connections(engine: Engine, mac: str) -> None:
     """An identical or competing device cannot reserve the same final slot."""

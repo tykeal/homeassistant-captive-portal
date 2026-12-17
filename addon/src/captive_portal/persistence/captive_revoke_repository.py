@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import or_
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Mapped, aliased
+from sqlalchemy.sql.elements import BindParameter
 from sqlalchemy.sql.selectable import Exists
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
@@ -20,7 +21,7 @@ REVOKE_SECONDS = 12
 _OWNER_LIFETIME = timedelta(seconds=20)
 
 
-def revocation_fence(mac: str) -> Exists:
+def revocation_fence(mac: str | BindParameter[str]) -> Exists:
     """Keep admission fenced until cleanup is confirmed, even between attempts."""
     return (
         select(CaptiveRevokeJob.id)

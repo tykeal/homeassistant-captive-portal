@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, or_, true
-from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy import and_, bindparam, case, func, or_, true
+from sqlalchemy.sql.elements import BindParameter, ColumnElement
 from sqlmodel import col, select
 
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
@@ -15,7 +15,9 @@ from captive_portal.models.voucher import Voucher
 from captive_portal.persistence.repository_base import BaseRepository
 
 
-def _counted_grant(now: datetime, *, include_leases: bool = True) -> ColumnElement[bool]:
+def _counted_grant(
+    now: datetime | BindParameter[datetime], *, include_leases: bool = True
+) -> ColumnElement[bool]:
     """Keep original pending records and only count captive leases while live."""
     deadline = col(AccessGrant.reservation_deadline_utc)
     pending = or_(deadline.is_(None), deadline > now) if include_leases else deadline.is_(None)
@@ -23,6 +25,49 @@ def _counted_grant(now: datetime, *, include_leases: bool = True) -> ColumnEleme
         col(AccessGrant.status) == GrantStatus.ACTIVE,
         and_(col(AccessGrant.status) == GrantStatus.PENDING, pending),
     )
+
+
+_CODE: BindParameter[str] = bindparam("voucher_code")
+_MAC: BindParameter[str] = bindparam("device_mac")
+_NOW: BindParameter[datetime] = bindparam("lease_now")
+_ID: BindParameter[UUID] = bindparam("owned_grant")
+
+_DUPLICATE = case(
+    (
+        col(AccessGrant.mac) == _MAC,
+        case((col(AccessGrant.reservation_deadline_utc).is_(None), 2), else_=1),
+    ),
+    else_=0,
+)
+_RESERVATION_OCCUPANCY = (
+    select(
+        func.count().label("occupied"), func.coalesce(func.max(_DUPLICATE), 0).label("duplicate")
+    )
+    .select_from(AccessGrant)
+    .where(col(AccessGrant.voucher_code) == _CODE, _counted_grant(_NOW))
+    .subquery()
+)
+_VOUCHER_RESERVATION = (
+    select(Voucher, _RESERVATION_OCCUPANCY.c.occupied, _RESERVATION_OCCUPANCY.c.duplicate)
+    .join_from(Voucher, _RESERVATION_OCCUPANCY, true())
+    .where(col(Voucher.code) == _CODE)
+)
+_FINALIZATION_OCCUPANCY = (
+    select(func.count())
+    .select_from(AccessGrant)
+    .where(
+        col(AccessGrant.voucher_code) == _CODE,
+        col(AccessGrant.id) != _ID,
+        _counted_grant(_NOW, include_leases=False),
+    )
+    .correlate(None)
+    .scalar_subquery()
+)
+_VOUCHER_FINALIZATION = (
+    select(AccessGrant, Voucher, _FINALIZATION_OCCUPANCY)
+    .outerjoin(Voucher, col(Voucher.code) == _CODE)
+    .where(col(AccessGrant.id) == _ID)
+)
 
 
 class AccessGrantRepository(BaseRepository[AccessGrant]):
@@ -116,44 +161,20 @@ class AccessGrantRepository(BaseRepository[AccessGrant]):
         self, code: str, mac: str, now: datetime
     ) -> tuple[Voucher, int, int] | None:
         """Read voucher eligibility, capacity and same-device duplicates together."""
-        duplicate = case(
-            (
-                col(AccessGrant.mac) == mac,
-                case((col(AccessGrant.reservation_deadline_utc).is_(None), 2), else_=1),
-            ),
-            else_=0,
-        )
-        occupancy = (
-            select(
-                func.count().label("occupied"),
-                func.coalesce(func.max(duplicate), 0).label("duplicate"),
-            )
-            .select_from(AccessGrant)
-            .where(col(AccessGrant.voucher_code) == code, _counted_grant(now))
-            .subquery()
-        )
-        statement = (
-            select(Voucher, occupancy.c.occupied, occupancy.c.duplicate)
-            .join_from(Voucher, occupancy, true())
-            .where(col(Voucher.code) == code)
-        )
-        return cast(tuple[Voucher, int, int] | None, self.session.exec(statement).first())
+        row = self.session.exec(
+            _VOUCHER_RESERVATION, params={"voucher_code": code, "device_mac": mac, "lease_now": now}
+        ).first()
+        return cast(tuple[Voucher, int, int] | None, row)
 
     def voucher_finalization_state(
-        self, code: str, now: datetime, exclude: UUID
-    ) -> tuple[Voucher, int] | None:
-        """Return the voucher and occupied capacity in one finalization read."""
-        capacity = (
-            select(func.count())
-            .select_from(AccessGrant)
-            .where(
-                col(AccessGrant.voucher_code) == code,
-                col(AccessGrant.id) != exclude,
-                _counted_grant(now, include_leases=False),
-            )
-            .scalar_subquery()
-        )
-        return self.session.exec(select(Voucher, capacity).where(col(Voucher.code) == code)).first()
+        self, code: str, grant_id: UUID
+    ) -> tuple[AccessGrant, Voucher | None, int] | None:
+        """Return the owned lease, the voucher if present, and occupied capacity."""
+        row = self.session.exec(
+            _VOUCHER_FINALIZATION,
+            params={"voucher_code": code, "owned_grant": grant_id},
+        ).first()
+        return cast(tuple[AccessGrant, Voucher | None, int] | None, row)
 
     def count_active_by_voucher_codes(self, codes: list[str]) -> dict[str, int]:
         """Batch-count active or pending grants per voucher code.
