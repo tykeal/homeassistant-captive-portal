@@ -202,8 +202,8 @@ class GrantService:
 
         # Idempotent - revoke already-revoked grant is no-op
         if grant.status == GrantStatus.REVOKED:
+            self.session.expunge(grant)
             self.session.rollback()
-            self.session.refresh(grant)
             return grant
         if grant.reservation_deadline_utc is not None:
             self.session.rollback()
@@ -217,6 +217,9 @@ class GrantService:
         if job is not None and job.expiry and job.confirmed_utc is None:
             job.due_utc = min(current_time, job.due_utc.replace(tzinfo=UTC))
 
+        # Return a loaded snapshot, not an expired ORM object whose first access
+        # would check out a connection while the controller worker needs one.
+        self.session.flush()
+        self.session.expunge(grant)
         self.grant_repo.commit()
-        self.session.refresh(grant)
         return grant
