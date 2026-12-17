@@ -52,7 +52,7 @@ authentication or CSRF do not partially change an account or revoke sessions.
 Rejected password changes do not renew idle activity. The request-body limit
 on sign-in, bootstrap, account creation and self-service rotation applies
 under ingress and standalone; it is distinct from new-password rules.
-See [legacy compatibility and rollout guidance](research.md#password-policy-and-worker-limits).
+See [legacy compatibility and rollout guidance](../research.md#password-policy-and-worker-limits).
 
 ## Admin UI
 
