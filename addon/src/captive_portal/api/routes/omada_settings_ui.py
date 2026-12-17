@@ -188,7 +188,7 @@ def _publish_admin_probe(
         if session.exec(statement).first() != revision:
             return False
         _set_runtime_omada_config(app_state, probe.runtime)
-        app_state.omada_admin_probe = (revision, probe.status)
+        app_state.omada_admin_probe = (revision, probe.status, probe.error)
         return True
     except SQLAlchemyError:
         logger.warning("Could not verify the saved settings for the admin connection test")
@@ -199,12 +199,10 @@ def _publish_admin_probe(
 
 async def _rebuild_runtime_after_save(
     config: OmadaConfig, app_state: Any, session: Session
-) -> str | None:
+) -> None:
     """Probe outside SQLite, then fence publication against settings commits."""
     probe = await rebuild_runtime_after_save(config, _test_omada_connection)
-    if await to_thread(_publish_admin_probe, session, app_state, config.settings_revision, probe):
-        return probe.error
-    return None
+    await to_thread(_publish_admin_probe, session, app_state, config.settings_revision, probe)
 
 
 async def _settings_page_state(session: Session, app_state: Any) -> dict[str, Any]:
@@ -216,13 +214,15 @@ async def _settings_page_state(session: Session, app_state: Any) -> dict[str, An
         logger.warning("Could not read Omada settings and guest status")
         return {"config": OmadaConfig(), "guest_status": "unavailable", "admin_status": "Not run"}
 
-    revision, result = getattr(app_state, "omada_admin_probe", (None, "Not run"))
+    revision, result, probe_error = getattr(app_state, "omada_admin_probe", (None, "Not run", None))
+    matching = config.settings_revision == revision
     return {
         "config": config,
         "has_password": bool(config.encrypted_password),
         "settings_available": True,
         "guest_status": guest_status,
-        "admin_status": result if config.settings_revision == revision else "Not run",
+        "admin_status": result if matching else "Not run",
+        "admin_probe_error": probe_error if matching else None,
     }
 
 
@@ -245,14 +245,16 @@ async def get_omada_settings(
         HTML response with Omada settings template.
     """
     csrf_token = csrf.generate_token()
+    page_state = await _settings_page_state(session, request.app.state)
     response = templates.TemplateResponse(
         request=request,
         name="admin/omada_settings.html",
         context={
-            **await _settings_page_state(session, request.app.state),
+            **page_state,
             "csrf_token": csrf_token,
             "success_message": request.query_params.get("success"),
-            "error_message": request.query_params.get("error"),
+            "error_message": request.query_params.get("error")
+            or page_state.get("admin_probe_error"),
         },
     )
     csrf.set_csrf_cookie(response, csrf_token)
@@ -337,7 +339,7 @@ async def update_omada_settings(
     except _InvalidSettingsForm as exc:
         return _settings_error_redirect(root, str(exc))
 
-    error_msg = await _rebuild_runtime_after_save(config, request.app.state, session)
+    await _rebuild_runtime_after_save(config, request.app.state, session)
 
     audit_service = AuditService(session)
     await audit_service.log_admin_action(
@@ -364,6 +366,4 @@ async def update_omada_settings(
     )
 
     location = "/admin/omada-settings/?success=Omada+controller+settings+saved+successfully"
-    if error_msg:
-        location += f"&error={quote_plus(error_msg)}"
     return safe_admin_redirect(root, location)

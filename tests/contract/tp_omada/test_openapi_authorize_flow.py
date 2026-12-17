@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
+from captive_portal.controllers.tp_omada.authorization_reply import require_authorization
 from captive_portal.controllers.tp_omada.base_client import OmadaClientError
 from captive_portal.controllers.tp_omada.openapi_adapter import OmadaOpenApiAdapter
 from captive_portal.controllers.tp_omada.openapi_client import OpenApiClient
@@ -131,3 +132,42 @@ async def test_openapi_rejects_nonconfirmation_without_replay(wire: Any) -> None
     with pytest.raises(OmadaClientError):
         await adapter.authorize(mac="AA:BB:CC:DD:EE:FF", expires_at=datetime.now(UTC))
     assert writes == 1
+
+
+@pytest.mark.contract
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enveloped", [False, True])
+async def test_openapi_forbidden_write_discards_token_only_for_next_attempt(
+    enveloped: bool,
+) -> None:
+    """Do not replay a rejected write, but do not strand the next explicit attempt."""
+    writes: list[str] = []
+    tokens = 0
+
+    def controller(request: httpx.Request) -> httpx.Response:
+        """Reject the initial token and accept authorization only with a fresh one."""
+        nonlocal tokens
+        if request.url.path == "/openapi/authorize/token":
+            tokens += 1
+            result = {"accessToken": f"token-{tokens}", "expiresIn": 7200}
+            return httpx.Response(200, json={"errorCode": 0, "result": result})
+        writes.append(request.headers["Authorization"])
+        if writes[-1] == "AccessToken=token-1":
+            return (
+                httpx.Response(200, json={"errorCode": 403}) if enveloped else httpx.Response(403)
+            )
+        return httpx.Response(200, json={"errorCode": 0})
+
+    client = OpenApiClient(
+        base_url="https://controller.example.test",
+        controller_id="0123456789ab",
+        client_id="id",
+        client_secret="secret",
+        transport=httpx.MockTransport(controller),
+    )
+    with pytest.raises(OmadaClientError):
+        require_authorization(await client.post_authorization("/authorize"))
+    assert writes == ["AccessToken=token-1"]
+    assert tokens == 1
+    assert await client.post_authorization("/authorize") == {"errorCode": 0}
+    assert writes == ["AccessToken=token-1", "AccessToken=token-2"]

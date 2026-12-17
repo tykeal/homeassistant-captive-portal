@@ -140,7 +140,10 @@ class CaptiveAttemptService:
         """Open a fresh SQLite write transaction and roll back failed operations."""
         with Session(self.engine, expire_on_commit=False) as session:
             connection = session.connection()
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            # Wait for existing readers before the cancellation check, not at COMMIT.
+            connection.exec_driver_sql(
+                "BEGIN EXCLUSIVE" if cancelled is not None else "BEGIN IMMEDIATE"
+            )
             yield session
             if cancelled is not None:
                 session.flush()

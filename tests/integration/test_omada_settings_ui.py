@@ -480,7 +480,7 @@ class TestOmadaSettingsPost:
         authenticated_client: TestClient,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """POST hides runtime exception details in redirect errors."""
+        """The matching settings page renders a sanitized, revision-fenced error."""
         csrf_token = self._get_csrf_token(authenticated_client)
         caplog.set_level("ERROR", logger="captive_portal.routes.omada_settings")
 
@@ -509,12 +509,16 @@ class TestOmadaSettingsPost:
                 follow_redirects=False,
             )
 
-        expected_error = quote_plus("Settings saved, but Omada configuration could not be applied.")
         location = response.headers.get("location", "")
         assert response.status_code == 303
-        assert f"error={expected_error}" in location
+        assert "error=" not in location and "success=" in location
         assert "password" not in location
         assert "debug" not in location
+        page = authenticated_client.get(location)
+        assert "Settings saved, but Omada configuration could not be applied." in page.text
+        assert "Admin connection test:</strong> Failed" in page.text
+        assert "password=secret" not in page.text
+        assert "debug=true" not in page.text
         assert "password" not in caplog.text
         assert "debug" not in caplog.text
 

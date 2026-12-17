@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 from typing import Any
 
 import pytest
@@ -300,6 +300,47 @@ def test_cancel_after_finalization_flush_rolls_back_all_mutations(engine: Engine
     service.release(lease.id)
     with pytest.raises(LeaseLost):
         service.finalize(lease, controller_grant_id="late")
+
+
+def test_cancel_while_reader_blocks_finalization_cannot_commit(engine: Engine) -> None:
+    """Wait for a competing SQLite reader without crossing the cancellation fence."""
+    from captive_portal.services.captive_attempt_service import CaptiveAttemptService, LeaseLost
+
+    service = CaptiveAttemptService(engine)
+    lease = service.reserve_voucher(_CODE, _MAC, revision=1)
+    waiting, cancelled = Event(), Event()
+
+    def at_begin(_conn: Any, _cursor: Any, sql: str, *_args: Any) -> None:
+        """Observe waiting for the finalization transaction's exclusive lock."""
+        if sql == "BEGIN EXCLUSIVE":
+            waiting.set()
+
+    def at_commit(*_args: Any) -> None:
+        """Observe a deferred lock attempt if finalization waits until commit."""
+        waiting.set()
+
+    with ThreadPoolExecutor(1) as pool, engine.connect() as reader:
+        reader.exec_driver_sql("BEGIN")
+        reader.execute(select(AccessGrant)).all()
+        event.listen(engine, "before_cursor_execute", at_begin)
+        event.listen(engine, "commit", at_commit)
+        try:
+            finalizing = pool.submit(
+                service.finalize,
+                lease,
+                controller_grant_id="confirmed",
+                cancelled=cancelled.is_set,
+            )
+            assert waiting.wait(3)
+            cancelled.set()
+            reader.rollback()
+            with pytest.raises(LeaseLost):
+                finalizing.result(timeout=3)
+        finally:
+            event.remove(engine, "before_cursor_execute", at_begin)
+            event.remove(engine, "commit", at_commit)
+    _untouched(engine)
+    service.release(lease.id)
 
 
 def test_voucher_preflight_distinguishes_live_lease_from_established_use(engine: Engine) -> None:

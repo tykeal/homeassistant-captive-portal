@@ -27,8 +27,8 @@ from captive_portal.controllers.tp_omada.openapi_adapter import (
 from captive_portal.controllers.tp_omada.openapi_client import (
     OpenApiClient,
     OpenApiTokenState,
-    _status_code_from_error_code,
 )
+from captive_portal.controllers.tp_omada.openapi_response import _status_code_from_error_code
 
 
 def _token_response(token: str = "token") -> httpx.Response:

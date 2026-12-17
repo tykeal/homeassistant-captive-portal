@@ -15,6 +15,7 @@ from sqlmodel import Session
 
 from captive_portal.api.routes import omada_settings_ui
 from captive_portal.api.routes.omada_settings_helpers import (
+    OMADA_CONNECTION_ERROR,
     AdminOmadaProbe,
     rebuild_runtime_after_save,
 )
@@ -26,10 +27,23 @@ from captive_portal.models.omada_guest_status import OmadaGuestStatus
 from captive_portal.security.password_hashing import hash_password
 from captive_portal.services.guest_omada_monitor import GuestOmadaMonitor
 
+from .conftest import extract_csrf_token
 from .omada_reload_harness import Listener, listeners
 
 _SETTINGS = "/admin/omada-settings/"
 _PASSWORD = "Test-password123"
+
+
+def _enabled_form(csrf: str, url: str) -> dict[str, str]:
+    """Provide one complete settings form without test-specific field defaults."""
+    return {
+        "csrf_token": csrf,
+        "intent": "enabled",
+        "controller_url": url,
+        "username": "operator",
+        "password": _PASSWORD,
+        "password_changed": "true",
+    }
 
 
 async def _login(listener: Listener) -> str:
@@ -151,14 +165,7 @@ async def test_slow_admin_probe_cannot_publish_after_newer_save(
             """Submit the complete enabled form on the real ingress listener."""
             result = await ingress.client.post(
                 _SETTINGS,
-                data={
-                    "csrf_token": csrf,
-                    "intent": "enabled",
-                    "controller_url": url,
-                    "username": "operator",
-                    "password": _PASSWORD,
-                    "password_changed": "true",
-                },
+                data=_enabled_form(csrf, url),
             )
             assert result.status_code == 303
             return result.headers["location"]
@@ -182,6 +189,48 @@ async def test_slow_admin_probe_cannot_publish_after_newer_save(
         page = await ingress.client.get(_SETTINGS)
         assert "Admin connection test:</strong> Passed" in page.text
         assert "private-probe-error" not in page.text
+
+
+@pytest.mark.asyncio
+async def test_old_redirect_cannot_display_failed_probe_for_current_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Display a probe error only while the matching settings are current."""
+
+    async def build(config: OmadaConfig, _logger: Any) -> OmadaRuntimeConfig:
+        """Return a distinct candidate for each accepted settings revision."""
+        return OmadaRuntimeConfig(
+            selected_backend="legacy",
+            selection_reason="fake",
+            base_url=config.controller_url,
+            controller_id="0123456789ab",
+            site_name="Default",
+            verify_ssl=True,
+        )
+
+    async def probe(state: Any) -> str:
+        """Only the newer controller succeeds."""
+        return "error" if state.omada_config.base_url == "https://old.example.test" else "connected"
+
+    monkeypatch.setattr(omada_config, "build_omada_config", build)
+    monkeypatch.setattr(omada_settings_ui, "_test_omada_connection", probe)
+    monkeypatch.setattr(omada_settings_ui, "encrypt_credential", lambda _value: "ciphertext")
+    async with listeners(tmp_path / "admin-redirect.sqlite") as (ingress, _guest):
+        csrf = await _login(ingress)
+        old = await ingress.client.post(
+            _SETTINGS, data=_enabled_form(csrf, "https://old.example.test")
+        )
+        current = await ingress.client.get(old.headers["location"])
+        assert OMADA_CONNECTION_ERROR in current.text
+        assert "Admin connection test:</strong> Failed" in current.text
+        csrf = extract_csrf_token(current.text)
+        newest = await ingress.client.post(
+            _SETTINGS, data=_enabled_form(csrf, "https://new.example.test")
+        )
+        assert newest.status_code == 303
+        late = await ingress.client.get(old.headers["location"])
+        assert OMADA_CONNECTION_ERROR not in late.text
+        assert "Admin connection test:</strong> Passed" in late.text
 
 
 @pytest.mark.asyncio
