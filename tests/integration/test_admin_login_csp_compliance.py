@@ -84,6 +84,20 @@ class TestAdminLoginCSPCompliance:
         assert "style-src 'self'" in csp
         assert "'unsafe-inline'" not in csp
 
+    def test_creation_policy_applies_only_to_setup(self, secure_client: TestClient) -> None:
+        """Show the shared policy in setup without constraining pasted legacy credentials."""
+        reply = secure_client.get("/admin/login")
+        login = re.search(r'<form id="login-form"[^>]*>(.*?)</form>', reply.text, re.DOTALL)
+        setup = re.search(r'<form id="setup-form"[^>]*>(.*?)</form>', reply.text, re.DOTALL)
+        assert login is not None and setup is not None
+        assert 'autocomplete="current-password"' in login[1]
+        assert "password-policy" not in login[1]
+        assert 'aria-describedby="password-policy"' in setup[1]
+        assert "15–128" in setup[1] and "512 UTF-8 bytes" in setup[1]
+        assert setup[1].count('autocomplete="new-password"') == 2
+        assert "maxlength=" not in login[1] + setup[1]
+        assert "onpaste=" not in login[1] + setup[1]
+
     def test_admin_login_js_avoids_inline_styles(self, secure_client: TestClient) -> None:
         """admin-login.js must not write inline styles blocked by CSP."""
         resp = secure_client.get("/static/themes/default/admin-login.js")
