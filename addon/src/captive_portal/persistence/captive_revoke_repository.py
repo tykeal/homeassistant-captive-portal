@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import or_
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Mapped, aliased
+from sqlalchemy.sql.selectable import Exists
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
@@ -19,14 +20,19 @@ REVOKE_SECONDS = 12
 _OWNER_LIFETIME = timedelta(seconds=20)
 
 
-def has_revocation_fence(session: Session, mac: str, *, exclude: UUID | None = None) -> bool:
-    """Prevent same-device dispatch until the claimed revocation is acknowledged."""
+def revocation_fence(mac: str, *, exclude: UUID | None = None) -> Exists:
+    """Provide an indexed device fence predicate for the caller's transaction."""
     statement = select(CaptiveRevokeJob.id).where(
         col(CaptiveRevokeJob.mac) == mac, col(CaptiveRevokeJob.claim).is_not(None)
     )
     if exclude is not None:
         statement = statement.where(col(CaptiveRevokeJob.id) != exclude)
-    return session.exec(statement.limit(1)).first() is not None
+    return statement.exists()
+
+
+def has_revocation_fence(session: Session, mac: str, *, exclude: UUID | None = None) -> bool:
+    """Prevent same-device dispatch until the claimed revocation is acknowledged."""
+    return session.exec(select(revocation_fence(mac, exclude=exclude))).one()
 
 
 def due_job_ids(engine: Engine, now: datetime) -> list[UUID]:

@@ -18,7 +18,7 @@ from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.omada_guest_status import OmadaGuestStatus
 from captive_portal.models.voucher import Voucher, VoucherStatus
 from captive_portal.persistence.access_grant_repository import AccessGrantRepository
-from captive_portal.persistence.captive_revoke_repository import has_revocation_fence
+from captive_portal.persistence.captive_revoke_repository import revocation_fence
 from captive_portal.persistence.omada_reload_repository import (
     confirm_guest_access,
     guest_display_state,
@@ -57,29 +57,31 @@ def _utc(value: datetime) -> datetime:
 
 
 def _check_revision(
-    session: Session, revision: int, generation: str | None, now: datetime
+    session: Session, revision: int, generation: str | None, now: datetime, mac: str | None
 ) -> OmadaConfig:
-    """Verify admission against the committed settings under the writer lock."""
+    """Check committed settings and device ownership in the same indexed read."""
     settings = (
         col(OmadaConfig.id) == 1,
         col(OmadaConfig.settings_revision) == revision,
         col(OmadaConfig.intent) == "enabled",
     )
-    if generation is None:
-        config = session.exec(select(OmadaConfig).where(*settings)).first()
-        if config is None:
-            raise StaleAdmission
-        return config
+    fenced = revocation_fence(mac or "")
     checked = session.exec(
-        select(OmadaConfig, OmadaGuestStatus)
-        .join(OmadaGuestStatus, col(OmadaConfig.id) == col(OmadaGuestStatus.id))
-        .where(*settings, col(OmadaGuestStatus.runtime_generation) == generation)
+        select(OmadaConfig, OmadaGuestStatus, fenced)
+        .outerjoin(OmadaGuestStatus, col(OmadaConfig.id) == col(OmadaGuestStatus.id))
+        .where(*settings)
     ).first()
     if checked is None:
         raise StaleAdmission
-    config, report = checked
-    if guest_display_state(config, report, now) not in {"applied", "confirmed"}:
+    config, report, is_fenced = checked
+    if generation is not None and (
+        report is None
+        or report.runtime_generation != generation
+        or guest_display_state(config, report, now) not in {"applied", "confirmed"}
+    ):
         raise StaleAdmission
+    if mac is not None and is_fenced:
+        raise LeaseBusy
     return config
 
 
@@ -130,8 +132,6 @@ def _prepare_cleanup(
     """Persist recovery before I/O, in the same commit as the reservation."""
     if target is None:
         return
-    if has_revocation_fence(session, grant.mac):
-        raise LeaseBusy
     assert grant.reservation_deadline_utc is not None
     session.add(
         CaptiveRevokeJob(
@@ -200,7 +200,9 @@ class CaptiveAttemptService:
         """Reserve an eligible booking or reject its duplicate under the writer lock."""
         with self._writer() as session:
             now = self.clock()
-            config = _check_revision(session, revision, generation, now)
+            config = _check_revision(
+                session, revision, generation, now, grant.mac if revoke_target is not None else None
+            )
             existing = AccessGrantRepository(session).find_pending_or_active_by_mac(
                 grant.mac, now=now
             )
@@ -230,7 +232,9 @@ class CaptiveAttemptService:
             now = self.clock()
             voucher = _eligible_voucher(session, code, now)
             _available_slot(AccessGrantRepository(session), voucher, mac, now)
-            config = _check_revision(session, revision, generation, now)
+            config = _check_revision(
+                session, revision, generation, now, mac if revoke_target is not None else None
+            )
             grant = make_voucher_grant(voucher, mac, now)
             grant.reservation_deadline_utc = now + RESERVATION_LIFETIME
             _prepare_cleanup(session, grant, revoke_target, config)
