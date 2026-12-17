@@ -635,6 +635,85 @@ def test_finalization_batch_preserves_cancellation_without_losing_sibling(
 
 
 @pytest.mark.asyncio
+async def test_failed_activation_commit_rejects_all_callers_and_retains_recovery(
+    engine: Engine,
+) -> None:
+    """Report no successful activation when multiple confirmed grants fail to commit."""
+    from captive_portal.models.audit_log import AuditLog
+    from captive_portal.models.captive_revoke_job import CaptiveRevokeJob
+    from captive_portal.services.captive_finalization import AttemptFinalization
+    from captive_portal.services.captive_revoke_target import CaptiveRevokeTarget
+
+    with Session(engine) as session:
+        voucher = session.get(Voucher, _CODE)
+        assert voucher is not None
+        voucher.max_devices = 2
+        session.commit()
+    target = CaptiveRevokeTarget(
+        backend="legacy",
+        base_url="https://controller.example.test",
+        controller_id="0123456789ab",
+        site_name="Default",
+        verify_ssl=True,
+    )
+    service = CaptiveAttemptService(engine)
+    grants = [
+        service.reserve_voucher(_CODE, mac, revision=1, revoke_target=target)
+        for mac in (_MAC, _OTHER_MAC)
+    ]
+    commits = 0
+
+    def reject_commit(*_: object) -> None:
+        """Fail after both local activations reached SQLite."""
+        nonlocal commits
+        commits += 1
+        raise OperationalError("COMMIT", {}, RuntimeError("controlled failure"))
+
+    monitor = GuestOmadaMonitor(engine, publish=False)
+    event.listen(engine, "commit", reject_commit)
+    try:
+        async with monitor.captive_writer:
+            callers = [
+                asyncio.create_task(
+                    monitor.voucher_finalizations.write(
+                        AttemptFinalization(
+                            grant,
+                            "confirmed",
+                            success_audit=AuditLog(
+                                actor=grant.mac, action="guest.authorize", outcome="success"
+                            ),
+                        )
+                    )
+                )
+                for grant in grants
+            ]
+            await asyncio.sleep(0)
+            queued = tuple(monitor.voucher_finalizations._queue)
+        _, pending = await asyncio.wait(callers, timeout=2)
+        if pending:
+            for job in queued:
+                if not job.result.done():
+                    job.result.set_exception(TimeoutError("Activation result was not delivered"))
+            await asyncio.gather(*callers, return_exceptions=True)
+            pytest.fail("Activation commit failure did not reach both callers")
+        results = await asyncio.gather(*callers, return_exceptions=True)
+    finally:
+        event.remove(engine, "commit", reject_commit)
+    assert commits == 1
+    assert all(isinstance(outcome, OperationalError) for outcome in results)
+    _untouched(engine)
+    for grant in grants:
+        service.release(grant.id, acknowledged=True)
+    with Session(engine) as session:
+        assert not session.scalars(select(AccessGrant)).all()
+        assert not session.scalars(select(AuditLog)).all()
+        jobs = session.scalars(select(CaptiveRevokeJob)).all()
+        now = datetime.now(UTC)
+        assert {job.id for job in jobs} == {grant.id for grant in grants}
+        assert all(not job.expiry and job.due_utc.replace(tzinfo=UTC) <= now for job in jobs)
+
+
+@pytest.mark.asyncio
 async def test_cancelled_finalization_caller_signals_before_batch_commit(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
