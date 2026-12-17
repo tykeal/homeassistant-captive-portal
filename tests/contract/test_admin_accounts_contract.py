@@ -2,14 +2,102 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check account response shape, authorization and preparse validation."""
 
+import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from sqlmodel import Session, select
 
 from captive_portal.models.admin_user import AdminRole
+from captive_portal.models.audit_log import AuditLog
+from captive_portal.security import password_hashing
 from tests.integration.admin_account_harness import ACCOUNTS, account_listener, staff_client
 
 _FIELDS = {"id", "username", "email", "role", "active", "last_login_utc"}
+
+
+@pytest.mark.asyncio
+async def test_edit_openapi_fields_are_optional_and_nonnull(tmp_path: Path) -> None:
+    """Keep clients' schema consistent with the accepted partial-edit contract."""
+    async with account_listener(tmp_path / "schema.sqlite", {}) as (admin, _):
+        schema = admin.app.openapi()["components"]["schemas"]["AdminAccountUpdate"]
+    assert schema["minProperties"] == 1
+    assert schema["additionalProperties"] is False
+    assert not schema.get("required")
+    assert set(schema["properties"]) == {"email", "role", "active"}
+    assert all(
+        "default" not in field and "anyOf" not in field for field in schema["properties"].values()
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("root", ["", "/api/hassio_ingress/disposable"])
+async def test_create_json_is_bounded_before_decoding(
+    tmp_path: Path, root: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Admit exactly 1 MiB, but never hash or decode larger or CSRF-denied input."""
+    async with (
+        account_listener(tmp_path / "envelope.sqlite", {"willow": AdminRole.ADMIN}) as (admin, _),
+        staff_client(admin, "willow", root=root) as client,
+    ):
+        password = "suede mountain cabinet"
+        body = json.dumps(
+            {
+                "username": "brook",
+                "email": "brook@example.com",
+                "role": "viewer",
+                "password": password,
+            }
+        ).encode()
+        padded = body.ljust(1_048_576)
+        calls = 0
+        real_hash = password_hashing.hash_password
+
+        def count_hash(candidate: str) -> str:
+            """Record candidate work without retaining secret input."""
+            nonlocal calls
+            calls += 1
+            return real_hash(candidate)
+
+        async def oversized() -> AsyncIterator[bytes]:
+            """Stream malformed JSON beyond the limit without a declared length."""
+            yield b"?" * 1_048_576
+            yield b"?"
+
+        monkeypatch.setattr(password_hashing, "hash_password", count_hash)
+        url = f"{root}{ACCOUNTS}"
+        headers = {"Content-Type": "application/json"}
+        csrf = await client.post(url, headers={**headers, "X-CSRF-Token": ""}, content=padded)
+        malformed = await client.post(url, headers=headers, content=body[:-1])
+        declared = await client.post(
+            url, headers={**headers, "Content-Length": "1048577"}, content=b"?"
+        )
+        streamed = await client.post(url, headers=headers, content=oversized())
+        assert [
+            csrf.status_code,
+            malformed.status_code,
+            declared.status_code,
+            streamed.status_code,
+        ] == [
+            403,
+            422,
+            413,
+            413,
+        ]
+        assert calls == 0
+        for result in (csrf, malformed, declared, streamed):
+            assert result.headers["cache-control"] == "no-store"
+            assert password not in result.text
+        accepted = await client.post(url, headers=headers, content=padded)
+        assert accepted.status_code == 201 and calls == 1
+        with Session(admin.app.state.db_engine) as db:
+            audits = db.exec(
+                select(AuditLog).where(AuditLog.action == "admin.account.create")
+            ).all()
+            assert len(audits) == 5
+            assert all(row.actor == "willow" for row in audits)
+            assert all(password not in str(row.meta) for row in audits)
 
 
 @pytest.mark.asyncio

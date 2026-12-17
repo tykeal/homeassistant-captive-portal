@@ -11,7 +11,57 @@ import pytest
 from sqlmodel import Session, select
 
 from captive_portal.models.admin_user import AdminRole, AdminUser
+from captive_portal.models.audit_log import AuditLog
 from tests.integration.admin_account_harness import ACCOUNTS, account_listener, staff_client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("password", "accepted"),
+    [
+        ("123456789012345", False),
+        ("suede cabinet\x00 mountain", False),
+        ("synthetic-birch-account", False),
+        ("👋" * 129, False),
+        ("👋" * 128, True),
+        ("  Suede  cabinet mountain  ", True),
+    ],
+)
+async def test_bootstrap_create_policy_parity(
+    tmp_path: Path, password: str, accepted: bool
+) -> None:
+    """Run identical candidate and identity data through both credential writers."""
+    data = {
+        "username": "synthetic-birch-account",
+        "email": "birch@example.com",
+        "password": password,
+    }
+    async with (
+        account_listener(tmp_path / "policy-bootstrap.sqlite", {}) as (setup, _),
+        account_listener(tmp_path / "policy-create.sqlite", {"willow": AdminRole.ADMIN}) as (
+            admin,
+            _,
+        ),
+        staff_client(admin, "willow") as client,
+    ):
+        bootstrap = await setup.client.post("/api/admin/auth/bootstrap", json=data)
+        create = await client.post(ACCOUNTS, json={**data, "role": "viewer"})
+        if accepted:
+            assert bootstrap.status_code == create.status_code == 201
+            assert create.json()["active"]
+            return
+        assert bootstrap.status_code == create.status_code == 422
+        assert (
+            bootstrap.json()
+            == create.json()
+            == {"detail": "Choose a password that meets the new-password requirements."}
+        )
+        with Session(admin.app.state.db_engine) as db:
+            assert [row.username for row in db.exec(select(AdminUser))] == ["willow"]
+            audit = db.exec(select(AuditLog).where(AuditLog.action == "admin.account.create")).one()
+            assert audit.actor == "willow" and audit.outcome == "denied"
+            assert audit.target_id is None and audit.meta is not None
+            assert audit.meta["reason"] == "password_policy" and password not in str(audit.meta)
 
 
 @pytest.mark.asyncio

@@ -17,6 +17,45 @@ from tests.integration.admin_account_harness import ACCOUNTS, account_listener, 
 
 
 @pytest.mark.asyncio
+async def test_last_active_admin_ignores_inactive_peer(tmp_path: Path) -> None:
+    """Keep the original administrator eligible after any denied mixed edit."""
+    roles = {"willow": AdminRole.ADMIN, "cedar": AdminRole.ADMIN}
+    async with (
+        account_listener(tmp_path / "last-active.sqlite", roles) as (admin, ids),
+        staff_client(admin, "willow") as client,
+    ):
+        actor_path = f"{ACCOUNTS}/{ids['willow']}"
+        assert (
+            await client.delete(actor_path)
+        ).status_code == 403  # Self-removal is forbidden even with a peer.
+        assert (
+            await client.patch(f"{ACCOUNTS}/{ids['cedar']}", json={"active": False})
+        ).status_code == 200
+        for edit in (
+            {"role": "viewer"},
+            {"active": False},
+            {"role": "operator", "active": False, "email": "unused@example.com"},
+        ):
+            reply = await client.patch(actor_path, json=edit)
+            assert reply.status_code == 409
+            assert reply.json() == {"detail": "At least one active administrator must remain."}
+        assert (await client.delete(actor_path)).status_code == 403
+        no_op = await client.patch(actor_path, json={"role": "admin", "active": True})
+        assert no_op.status_code == 200 and no_op.json()["email"] == "willow@example.com"
+        with Session(admin.app.state.db_engine) as db:
+            actor = db.get(AdminUser, ids["willow"])
+            assert actor is not None and actor.active and actor.session_generation == 1
+            changes = db.exec(
+                select(AuditLog).where(AuditLog.action == "admin.account.update")
+            ).all()
+            assert [row.outcome for row in changes].count("denied") == 3
+            assert [row.outcome for row in changes].count("success") == 1
+            assert all(row.actor == "willow" and row.target_id == str(actor.id) for row in changes)
+            success = next(row for row in changes if row.outcome == "success")
+            assert success.meta is not None and success.meta["changed_fields"] == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("change", [{"role": "auditor"}, {"active": False}])
 async def test_two_admins_cannot_both_remove_their_admin_capacity(
     tmp_path: Path, change: dict[str, object]
