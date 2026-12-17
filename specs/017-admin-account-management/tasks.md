@@ -25,7 +25,7 @@ exploits. `[P]` identifies disjoint work after its stated prerequisites.
 
 ## Phase 1: Setup
 
-- [ ] T001 Run the locked dev setup and baseline commands in `specs/017-admin-account-management/quickstart.md` against `addon/pyproject.toml` and `addon/uv.lock`; record results and the existing coverage threshold without modifying dependencies.
+- [X] T001 Run the locked dev setup and baseline commands in `specs/017-admin-account-management/quickstart.md` against `addon/pyproject.toml` and `addon/uv.lock`; record results and the existing coverage threshold without modifying dependencies.
 - [ ] T002 Record fresh/legacy SQLite and active-role reference behavior using `tests/integration/test_initial_admin_bootstrap.py`, `tests/integration/test_admin_grants_page.py` and `docs/permissions_matrix.md`. Record voucher, 500-grant and confirmed controller authorization baselines using the shared [performance procedure](quickstart.md#performance-baseline-and-final-gate-t002-and-t034); require green CI on the baseline revision before manual work.
 
 ## Phase 2: Foundational — shared by all stories
