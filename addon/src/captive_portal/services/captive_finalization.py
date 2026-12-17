@@ -173,6 +173,7 @@ def _finalize_batch(
     results: dict[int, AccessGrant | Exception] = {}
     applied: dict[int, AttemptFinalization] = {}
     published: dict[tuple[int, str], Callable[[], None] | None] = {}
+    staged_codes: set[str | None] = set()
 
     def cancellation_fence() -> bool:
         """Abort the whole SQLite transaction if any staged owner cancels."""
@@ -181,8 +182,12 @@ def _finalize_batch(
             raise _CancelledBatch(cancelled)
         return False
 
-    with writer(cancellation_fence) as session:
+    with writer(cancellation_fence) as session, session.no_autoflush:
         for index, request in requests.items():
+            code = request.attempt.voucher_code
+            if code in staged_codes:
+                session.flush()
+                staged_codes.clear()
             now = clock()
             try:
                 grant = finalization_grant(session, request, now)
@@ -193,7 +198,11 @@ def _finalize_batch(
             if activate_attempt(session, request, grant, now, publish=evidence not in published):
                 assert evidence is not None
                 published[evidence] = request.on_confirmation
-            session.flush()
+                # A subsequent evidence lookup can reload this same status row.
+                session.flush()
+                staged_codes.clear()
+            else:
+                staged_codes.add(code)
             applied[index] = request
             results[index] = grant
     for callback in published.values():

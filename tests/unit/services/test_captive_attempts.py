@@ -689,6 +689,41 @@ async def test_cancelled_finalization_caller_signals_before_batch_commit(
     _untouched(engine)
 
 
+def test_finalization_batch_keeps_evidence_after_stale_generation_lookup(engine: Engine) -> None:
+    """A later stale generation lookup must not overwrite staged confirmation."""
+    from captive_portal.models.omada_guest_status import OmadaGuestStatus
+    from captive_portal.persistence.omada_reload_repository import publish_guest_status
+    from captive_portal.services.captive_finalization import AttemptFinalization
+
+    second_code = "ANOTHER1"
+    with Session(engine) as session:
+        session.add(Voucher(code=second_code, duration_minutes=30))
+        session.commit()
+    report = OmadaGuestStatus(
+        settings_revision=1,
+        runtime_generation="checked",
+        state="applied",
+        last_checked_utc=datetime.now(UTC),
+    )
+    assert publish_guest_status(engine, report, expected_token=None)
+    service = CaptiveAttemptService(engine)
+    first = service.reserve_voucher(_CODE, _MAC, revision=1)
+    second = service.reserve_voucher(second_code, _OTHER_MAC, revision=1)
+    finalizations = [
+        AttemptFinalization(
+            grant, "confirmed", guest_evidence=(1, generation), can_confirm=lambda: True
+        )
+        for grant, generation in [(first, "checked"), (second, "stale")]
+    ]
+    results = service.finalize_voucher_batch(finalizations)
+    assert all(
+        isinstance(grant, AccessGrant) and grant.status == GrantStatus.ACTIVE for grant in results
+    )
+    with Session(engine) as session:
+        persisted = session.get(OmadaGuestStatus, 1)
+        assert persisted is not None and persisted.access_confirmed
+
+
 def test_cancel_while_reader_blocks_finalization_cannot_commit(engine: Engine) -> None:
     """Wait for a competing SQLite reader without crossing the cancellation fence."""
     from captive_portal.services.captive_attempt_service import CaptiveAttemptService

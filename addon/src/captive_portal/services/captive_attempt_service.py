@@ -222,14 +222,19 @@ class CaptiveAttemptService:
                 )
             ]
         results: list[AccessGrant | Exception] = []
-        with self._writer() as session:
+        staged_codes: set[str] = set()
+        with self._writer() as session, session.no_autoflush:
             for request in requests:
+                # Only this voucher's pending rows can affect capacity or duplication.
+                if request.code in staged_codes:
+                    session.flush()
+                    staged_codes.clear()
                 try:
                     grant = self._reserve_voucher(session, request)
                 except (LeaseBusy, StaleAdmission, VoucherRedemptionError) as exc:
                     results.append(exc)
                 else:
-                    session.flush()
+                    staged_codes.add(request.code)
                     results.append(grant)
         return results
 
