@@ -47,10 +47,10 @@ def _make_grant(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["extend", "revoke", "audit"])
-async def test_grant_write_wait_does_not_stall_ingress(tmp_path: Path, operation: str) -> None:
+@pytest.mark.parametrize("operation", ["extend", "revoke", "admin_audit", "guest_audit"])
+async def test_sqlite_write_wait_does_not_stall_requests(tmp_path: Path, operation: str) -> None:
     """The loop stays runnable while another SQLite connection owns the write lock."""
-    engine = create_listener_engine(f"sqlite:///{tmp_path / 'ingress.sqlite'}")
+    engine = create_listener_engine(f"sqlite:///{tmp_path / 'portal.sqlite'}")
     init_db(engine)
     loop = asyncio.get_running_loop()
     loop_thread = get_ident()
@@ -73,9 +73,14 @@ async def test_grant_write_wait_does_not_stall_ingress(tmp_path: Path, operation
             service = GrantService(session)
             async with asyncio.TaskGroup() as tasks:
                 pending: asyncio.Task[AuditLog] | asyncio.Task[AccessGrant]
-                if operation == "audit":
+                if operation == "admin_audit":
                     audit = tasks.create_task(
                         AuditService(session).log_admin_action(uuid4(), "extend_grant")
+                    )
+                    pending = audit
+                elif operation == "guest_audit":
+                    audit = tasks.create_task(
+                        AuditService(session).log("guest", "voucher.redeem", "error")
                     )
                     pending = audit
                 else:
@@ -91,8 +96,10 @@ async def test_grant_write_wait_does_not_stall_ingress(tmp_path: Path, operation
                 finally:
                     blocker.rollback()
 
-            if operation == "audit":
+            if operation == "admin_audit":
                 assert audit.result().action == "extend_grant"
+            elif operation == "guest_audit":
+                assert audit.result().outcome == "error"
             elif operation == "extend":
                 assert mutation.result().end_utc == original_end + timedelta(minutes=5)
             else:

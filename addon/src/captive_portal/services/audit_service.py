@@ -39,10 +39,8 @@ class AuditService:
         target_type: str | None = None,
         target_id: str | None = None,
         meta: dict[str, Any] | None = None,
-        *,
-        offload: bool = False,
     ) -> AuditLog:
-        """Create audit log entry.
+        """Create an audit entry without waiting for SQLite on the request loop.
 
         Args:
             actor: Username or system identifier performing action
@@ -52,7 +50,6 @@ class AuditService:
             target_type: Optional target entity type (e.g., 'voucher', 'grant')
             target_id: Optional target entity ID (UUID or code)
             meta: Optional JSON metadata (e.g., reason, IP, error details)
-            offload: Wait for persistence without blocking the caller's event loop
 
         Returns:
             Created audit log entry (immutable)
@@ -67,9 +64,7 @@ class AuditService:
             meta=meta or {},
         )
 
-        if offload:
-            return await run_db_work(self._persist, entry)
-        return self._persist(entry)
+        return await run_db_work(self._persist, entry)
 
     def _persist(self, entry: AuditLog) -> AuditLog:
         """Persist the constructed audit record using the caller's session."""
@@ -261,5 +256,4 @@ class AuditService:
             target_type=target_type,
             target_id=target_id,
             meta=metadata,
-            offload=True,
         )
