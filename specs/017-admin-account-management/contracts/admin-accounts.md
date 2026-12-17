@@ -41,6 +41,7 @@ details):
 | `404` | Unknown account UUID, after authorization for an account operation. |
 | `409` | Duplicate username/email, bootstrap already used, last-active-admin rule, or stale verified state (retry with current state). |
 | `422` | Invalid/missing fields, forbidden edit keys, rejected new password, unchanged password or incorrect current password. |
+| `429` | Sign-in or current-password attempt budget exhausted. Generic message and `Retry-After` seconds; refused requests do not extend the cooldown. |
 | `503` | Account operation temporarily unavailable (writer/audit/storage or bounded credential worker contention); retry through the current page. |
 
 For malformed JSON and schema failures use fixed safe details; never include

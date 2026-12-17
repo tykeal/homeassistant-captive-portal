@@ -62,6 +62,33 @@ packaging check prevent silently shipping an ineffective blocklist.
 terms, guess-only lists without breach coverage, full corpus and remote
 queries. Do not vendor plaintext credential lists.
 
+## Failed credential attempts
+
+**Decision**: Before Argon2, apply a process-local attempt budget separate
+from the worker limiter to sign-in and current-password verification. Give
+each flow its own buckets: five failed or in-flight attempts per principal
+and 60 aggregate failed or in-flight attempts per one-minute window. Use
+monotonic time, reserve a slot before checking and release it on success or
+non-credential errors. Failures consume the slot until it expires. Refused
+attempts do not extend the wait. Return a generic `429` with a `Retry-After`
+delay in seconds (round up to whole seconds).
+
+**Rationale**: Login keys use a bounded, process-keyed digest bucket of the
+submitted username with the same exact matching rules for known and unknown
+accounts. Password rotation keys use the authorized session's account UUID
+after CSRF; the budget is shared across that account's sessions. Fixed-size
+bucket tables bound state even with arbitrary usernames, and the aggregate
+budget limits rotation across keys. Store no passwords, raw usernames or
+session IDs in limiter state. This fits the existing single admin process
+and avoids permanent lockouts, database writes for counters and any
+dependency on whether ingress preserves client IPs. Denied attempts use the
+same sanitized audit boundary as other denials.
+
+**Alternatives considered**: A worker concurrency cap alone allows steady
+sequential guessing. IP-only controls can penalize every user behind
+ingress. Per-account only limits do not bound aggregate guessing or
+resource use. Persistent lockouts add operator recovery and state.
+
 ## Authority, session and timestamp boundaries
 
 **Decision**: At the admin middleware boundary, resolve a current active
