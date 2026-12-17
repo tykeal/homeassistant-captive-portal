@@ -51,6 +51,7 @@ version-file = "src/captive_portal/_version.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/captive_portal"]
 include = [
+  "src/captive_portal/security/data/**",
   "src/captive_portal/web/templates/**",
   "src/captive_portal/web/themes/**",
 ]
