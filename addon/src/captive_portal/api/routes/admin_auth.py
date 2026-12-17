@@ -175,7 +175,7 @@ async def logout(
     session_store = request.app.state.session_store
     session_config = request.app.state.session_config
     response.delete_cookie(key=session_config.cookie_name)
-    session_store.delete(session_id)
+    await session_store.discard(session_id)
 
     return {"message": "Logged out successfully"}
 

@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Request, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session
@@ -28,8 +28,10 @@ from captive_portal.persistence.database import (
     init_db,
 )
 from captive_portal.persistence.repositories import RentalControlEventRepository
+from captive_portal.security.rbac import is_allowed
 from captive_portal.security.session_middleware import (
     SessionMiddleware,
+    StaffPrincipal,
 )
 from captive_portal.services.guest_omada_monitor import supervise_captive_omada
 from captive_portal.web.middleware.security_headers import SecurityHeadersMiddleware
@@ -273,7 +275,9 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     app.add_middleware(SecurityHeadersMiddleware)
 
     # Add session middleware with shared store
-    app.add_middleware(SessionMiddleware, config=session_config, store=session_store)
+    app.add_middleware(
+        SessionMiddleware, config=session_config, store=session_store, resolve_current_account=True
+    )
 
     # Mount static files for themes
     if _THEMES_DIR.is_dir():
@@ -291,7 +295,6 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         raise RuntimeError(msg % _THEMES_DIR)
 
     # Register routes
-    from captive_portal import middleware
     from captive_portal.api.routes import (
         admin_accounts,
         admin_auth,
@@ -359,35 +362,18 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
 
     # Example protected listing endpoint placeholder (no real data yet)
 
-    def enforce(action: str) -> Callable[..., Any]:
-        """Create RBAC enforcement dependency.
-
-        Args:
-            action: Action to enforce (e.g., 'grants.list')
-
-        Returns:
-            Dependency callable
-        """
-
-        async def _dep(request: Request) -> None:
-            """Enforce RBAC for request.
-
-            Args:
-                request: FastAPI request
-            """
-            await middleware.rbac_enforcer(request, action)
-
-        return _dep
-
     @app.get("/grants", tags=["grants"])
-    async def list_grants(
-        _: None = Depends(enforce("grants.list")),
-    ) -> dict[str, list[Any]]:
+    async def list_grants(request: Request) -> dict[str, list[Any]]:
         """List access grants (placeholder).
 
         Returns:
             Dictionary with empty items list
         """
+        principal: StaffPrincipal | None = request.state.staff_principal
+        if principal is None or not is_allowed(principal.role, "grants.list"):
+            raise HTTPException(
+                status_code=403, detail={"error": "forbidden", "code": "RBAC_FORBIDDEN"}
+            )
         return {"items": []}
 
     return app

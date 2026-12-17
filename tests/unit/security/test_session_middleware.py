@@ -50,6 +50,19 @@ def test_session_store_uses_current_max_hours() -> None:
     assert store.get("existing") is None
 
 
+def test_session_ends_at_exact_absolute_expiry() -> None:
+    """The expiry boundary is exclusive, including on finalization."""
+    now = datetime.now(UTC)
+    store = SessionStore()
+    session = SessionData(
+        admin_id=uuid4(),
+        created_utc=now - timedelta(hours=1),
+        last_activity_utc=now,
+        expires_utc=now,
+    )
+    assert store._is_expired(session, SessionConfig(), now)
+
+
 def test_middleware_uses_current_max_hours() -> None:
     """Middleware expiry applies updated max_hours to existing sessions."""
     now = datetime.now(UTC)

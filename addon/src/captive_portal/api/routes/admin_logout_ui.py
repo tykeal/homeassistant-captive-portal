@@ -46,13 +46,13 @@ async def admin_logout(request: Request) -> RedirectResponse:
     session_config = request.app.state.session_config
 
     if session_id:
-        session_store.delete(session_id)
+        await session_store.discard(session_id)
         logger.info("Admin session destroyed via HTML logout")
     else:
         # Fallback: delete by raw cookie value if present
         cookie_session_id = request.cookies.get(session_config.cookie_name)
         if cookie_session_id:
-            session_store.delete(cookie_session_id)
+            await session_store.discard(cookie_session_id)
             logger.info("Admin session destroyed via HTML logout (cookie fallback)")
 
     # Clear session cookie regardless
