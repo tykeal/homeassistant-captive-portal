@@ -62,7 +62,7 @@ class AuditIdentity:
 
     account_id: UUID
     username: str
-    role: AdminRole
+    role: AdminRole | None
 
     @classmethod
     def from_account(cls, account: AdminUser) -> "AuditIdentity":
@@ -192,7 +192,9 @@ def stage_account_event(
     AuditService(db).stage(
         AuditLog(
             actor=actor.username if actor else "unknown",
-            role_snapshot=actor.role.value if actor else None,
+            role_snapshot=actor.role.value
+            if actor is not None and actor.role is not None
+            else None,
             action=action,
             target_type="admin_account",
             target_id=str(target.account_id) if target else None,
@@ -216,6 +218,8 @@ def record_account_denial(
         """Resolve the actor by trusted request identity and stage the denial."""
         account = db.get(AdminUser, principal.account_id) if principal is not None else None
         actor = AuditIdentity.from_account(account) if account is not None else None
+        if actor is None and principal is not None:
+            actor = AuditIdentity(principal.account_id, "unknown", None)
         known_target = target
         if known_target is None and target_id is not None:
             known_row = db.get(AdminUser, target_id)

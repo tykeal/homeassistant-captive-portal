@@ -3,6 +3,9 @@
 
 """Password hashing using argon2 with OWASP parameters."""
 
+import asyncio
+from collections.abc import Callable
+
 # aislop-ignore-next-line ai-slop/hallucinated-import -- provided by argon2-cffi
 from argon2._password_hasher import PasswordHasher
 
@@ -75,7 +78,13 @@ async def hash_admin_password(workers: CredentialWorkers, password: str) -> str:
 
 
 async def verify_admin_password(
-    workers: CredentialWorkers, password: str, password_hash: str
+    workers: CredentialWorkers,
+    password: str,
+    password_hash: str,
+    *,
+    on_complete: Callable[[asyncio.Task[bool] | None], None] | None = None,
 ) -> bool:
     """Verify an exact administrative password under bounded worker admission."""
-    return await workers.run(lambda: verify_password(password, password_hash))
+    return await workers.run(
+        lambda: verify_password(password, password_hash), on_complete=on_complete
+    )

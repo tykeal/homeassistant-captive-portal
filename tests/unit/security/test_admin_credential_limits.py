@@ -79,15 +79,89 @@ async def test_worker_admission_and_running_cancellation() -> None:
             isinstance(error, CredentialUnavailable)
             for error in await asyncio.gather(*queued, return_exceptions=True)
         )
-        waiting = asyncio.create_task(workers.run(lambda: pytest.fail("Cancelled worker ran")))
+        cancelled: list[asyncio.Task[None] | None] = []
+        waiting = asyncio.create_task(
+            workers.run(lambda: pytest.fail("Cancelled worker ran"), on_complete=cancelled.append)
+        )
         await asyncio.sleep(0)
         waiting.cancel()
         with pytest.raises(asyncio.CancelledError):
             await waiting
+        assert cancelled == [None]
     finally:
         release.set()
         await asyncio.gather(first, second, return_exceptions=True)
     assert await workers.run(lambda: 42) == 42
+
+
+@pytest.mark.asyncio
+async def test_worker_completion_belongs_to_admitted_work() -> None:
+    """Deliver the result once work finishes, independently of the awaiting task."""
+    workers = CredentialWorkers()
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
+    completed: asyncio.Future[asyncio.Task[bool] | None] = loop.create_future()
+    release = Event()
+
+    def work() -> bool:
+        """Return a synthetic result only after the caller has stopped waiting."""
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(5)
+        return False
+
+    task = asyncio.create_task(workers.run(work, on_complete=completed.set_result))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not completed.done()
+    finally:
+        release.set()
+    worker = await asyncio.wait_for(completed, 2)
+    assert worker is not None and worker.result() is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("outcome", "eligible", "failed"),
+    [
+        ("pass", True, False),
+        ("pass", False, True),
+        ("mismatch", True, True),
+        ("encoding", True, True),
+        ("worker_error", True, False),
+        ("worker_cancelled", True, False),
+    ],
+)
+async def test_attempt_disposition_uses_only_completed_verification(
+    outcome: str, eligible: bool, failed: bool
+) -> None:
+    """Keep only credential denials; release cancelled or unavailable work."""
+    budget = AttemptBudget(lambda: 0.0)
+    held = [budget.reserve("login", "staff") for _ in range(5)]
+
+    async def verify() -> bool:
+        """Return a synthetic result or a fixed test error."""
+        if outcome == "encoding":
+            try:
+                "\ud800".encode()
+            except UnicodeError as exc:
+                raise ValueError("unencodable") from exc
+        if outcome == "worker_error":
+            raise ValueError("synthetic verifier error")
+        return outcome == "pass"
+
+    task = asyncio.create_task(verify())
+    if outcome == "worker_cancelled":
+        task.cancel()
+    await asyncio.wait((task,))
+    budget.finish_verification(held[0], task, eligible=eligible)
+    if failed:
+        with pytest.raises(CredentialThrottled):
+            budget.reserve("login", "staff")
+    else:
+        assert budget.reserve("login", "staff")
 
 
 @pytest.mark.asyncio

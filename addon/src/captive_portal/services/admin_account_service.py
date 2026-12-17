@@ -125,23 +125,28 @@ async def _verify_login(
 ) -> AdminUser:
     """Admit and verify one credential or reject using a uniform public reason."""
     reservation = security.attempts.reserve("login", username)
-    failed = False
     try:
         account = await run_db_work(_read_login_account, engine, username)
-        phc = account.password_hash if account is not None and account.active else _DUMMY_PHC
-        try:
-            valid = await verify_admin_password(security.workers, password, phc)
-        except ValueError as exc:
-            if not isinstance(exc.__cause__, UnicodeError):
-                raise AccountStorageUnavailable("Credential verification unavailable") from None
-            valid = False
-        if not valid or account is None or not account.active:
-            failed = True
-            identity = AuditIdentity.from_account(account) if account is not None else None
-            raise AccountDenied(Reason.INVALID_CREDENTIALS, identity)
-        return account
-    finally:
-        security.attempts.finish(reservation, failed=failed)
+    except BaseException:
+        security.attempts.finish(reservation, failed=False)
+        raise
+    eligible = account is not None and account.active
+    phc = account.password_hash if account is not None and account.active else _DUMMY_PHC
+
+    def complete(task: asyncio.Task[bool] | None) -> None:
+        """Settle the reservation when worker admission or verification ends."""
+        security.attempts.finish_verification(reservation, task, eligible=eligible)
+
+    try:
+        valid = await verify_admin_password(security.workers, password, phc, on_complete=complete)
+    except ValueError as exc:
+        if not isinstance(exc.__cause__, UnicodeError):
+            raise AccountStorageUnavailable("Credential verification unavailable") from None
+        valid = False
+    if not valid or account is None or not account.active:
+        identity = AuditIdentity.from_account(account) if account is not None else None
+        raise AccountDenied(Reason.INVALID_CREDENTIALS, identity)
+    return account
 
 
 async def sign_in(

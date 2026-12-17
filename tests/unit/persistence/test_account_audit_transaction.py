@@ -5,6 +5,7 @@
 from pathlib import Path
 from sqlite3 import OperationalError as SQLiteOperationalError
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import event
@@ -12,15 +13,33 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, create_engine, select
 
-from captive_portal.models.admin_user import AdminUser
+from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.models.audit_log import AuditLog
 from captive_portal.persistence.database import init_db
+from captive_portal.security.session_middleware import StaffPrincipal
 from captive_portal.services.account_audit import (
     AccountStorageUnavailable,
+    Reason,
     _rollback_connection,
     account_write,
+    record_account_denial,
 )
 from captive_portal.services.audit_service import AuditService
+
+
+def test_denial_retains_only_trusted_uuid_when_actor_record_is_missing(tmp_path: Path) -> None:
+    """Record a previously resolved UUID without inventing a username or role snapshot."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'missing-actor.sqlite'}")
+    init_db(engine)
+    actor = StaffPrincipal(uuid4(), AdminRole.ADMIN, 1, 1)
+    try:
+        record_account_denial(engine, "admin.account.create", Reason.SESSION, actor, None)
+        with Session(engine) as db:
+            row = db.exec(select(AuditLog)).one()
+            assert row.actor == "unknown" and row.role_snapshot is None
+            assert row.meta == {"actor_id": str(actor.account_id), "reason": "ineligible_session"}
+    finally:
+        engine.dispose()
 
 
 @pytest.mark.parametrize("closed", [False, True])

@@ -37,8 +37,28 @@ class CredentialWorkers:
         self._waiting = 0
         self._wait_seconds = wait_seconds
 
-    async def run[T](self, work: Callable[[], T]) -> T:
-        """Offload one invocation, timing out only before joining a worker."""
+    async def run[T](
+        self,
+        work: Callable[[], T],
+        *,
+        on_complete: Callable[[asyncio.Task[T] | None], None] | None = None,
+    ) -> T:
+        """Offload work; call completion after it stops, or with None on failed admission."""
+        try:
+            await self._admit()
+        except (CredentialUnavailable, asyncio.CancelledError):
+            if on_complete is not None:
+                on_complete(None)
+            raise
+
+        task = asyncio.create_task(asyncio.to_thread(work))
+        task.add_done_callback(self._release)
+        if on_complete is not None:
+            task.add_done_callback(on_complete)
+        return await asyncio.shield(task)
+
+    async def _admit(self) -> None:
+        """Bound waiting independently of the already-admitted worker calls."""
         if self._slots.locked():
             if self._waiting == 4:
                 raise CredentialUnavailable
@@ -52,10 +72,6 @@ class CredentialWorkers:
                 self._waiting -= 1
         else:
             await self._slots.acquire()
-
-        task = asyncio.create_task(asyncio.to_thread(work))
-        task.add_done_callback(self._release)
-        return await asyncio.shield(task)
 
     def _release(self, task: asyncio.Task[object]) -> None:
         """Release capacity only after work ends and consume detached errors."""
@@ -115,3 +131,16 @@ class AttemptBudget:
             reservation.in_flight = False
             if not failed:
                 self._flows[reservation.flow].remove(reservation)
+
+    def finish_verification(
+        self, reservation: Reservation, task: asyncio.Task[bool] | None, *, eligible: bool
+    ) -> None:
+        """Charge a completed credential denial even when the caller stopped waiting."""
+        failed = False
+        if task is not None and not task.cancelled():
+            error = task.exception()
+            if error is None:
+                failed = not (task.result() and eligible)
+            else:
+                failed = isinstance(error, ValueError) and isinstance(error.__cause__, UnicodeError)
+        self.finish(reservation, failed=failed)
