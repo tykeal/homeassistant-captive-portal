@@ -27,6 +27,7 @@ along step by step.
 8. [API Documentation Access](#api-documentation-access)
 9. [Keyboard Shortcuts and Tips](#keyboard-shortcuts-and-tips)
 10. [Roles and Permissions Quick Reference](#roles-and-permissions-quick-reference)
+11. [Staff Accounts and Passwords](#staff-accounts-and-passwords)
 
 ---
 
@@ -44,8 +45,9 @@ initial administrator must be created through the bootstrap process:
 3. Once created, the bootstrap endpoint is permanently disabled — no one can
    use it again.
 
-> **Important:** Choose a strong password. The system stores it using Argon2
-> hashing, one of the most secure password algorithms available.
+> **Important:** Bootstrap uses the same [new-password policy](#new-password-policy)
+> as account creation and rotation. If setup is rejected, correct the fields
+> and retry. The portal stores an Argon2id hash, not the password.
 
 ### Regular Login
 
@@ -65,14 +67,52 @@ initial administrator must be created through the bootstrap process:
 - There is also an **8-hour absolute timeout**, after which you must log in
   again regardless of activity.
 
-**Locked out?** Admin login does not currently enforce rate limiting.
-Ensure you use a strong password and consider network-level access
-controls for the admin interface.
+**Too many attempts?** Wait before retrying. The API returns `429` with
+`Retry-After` seconds. A refused attempt does not extend the wait.
 
 ### Logging Out
 
 Click the **Logout** button in the top navigation bar at any time. Your session
 is immediately destroyed and the session cookie is cleared.
+
+## Staff Accounts and Passwords
+
+### Change your password
+
+All active staff can open **Change Password**. Enter the exact current
+password, choose a new one, then confirm it. Password managers and paste
+are supported. A successful change ends **all** of your existing sessions,
+including on other devices. Sign in again with the new password. A
+rejected change does not replace the password or end existing sessions.
+
+### Manage staff accounts
+
+Only active administrators see **Accounts**. Create a staff account with
+a username, email address, initial password, and an explicitly selected
+role: `viewer`, `auditor`, `operator`, or `admin`. The last sign-in is
+shown in UTC, or as **Never recorded** until the account signs in
+successfully. Edits are limited to email and role. Use the separate
+**Deactivate** or **Reactivate** action to change status; use **Remove**
+and confirm only for permanent deletion.
+
+Deactivation and removal end all affected sessions. Reactivation never
+restores an old session. A role-only change takes effect immediately but
+does not sign the staff member out. You cannot remove yourself or leave
+the system with no active administrator.
+
+API clients can `PATCH /api/admin/accounts/{admin_id}` with a nonempty
+subset of `email`, `role`, and boolean `active`; username and password are
+not editable on this endpoint. Use the matching CSRF cookie and
+`X-CSRF-Token` for signed-in mutations.
+
+### New-password policy
+
+Choose a unique passphrase of 15–128 Unicode code points and at most
+512 UTF-8 bytes. Spaces and Unicode are allowed; line breaks and null
+characters are not. Common or compromised whole passwords and predictable
+account identifiers are rejected. These rules apply when setting a new
+password, not when entering a legacy one. See the [upgrade and recovery
+guidance](quickstart.md#upgrading-existing-staff-accounts).
 
 ---
 

@@ -30,8 +30,6 @@ This guide walks you through installing and configuring the Captive Portal for g
    Edit the add-on configuration (see [Configuration Options](#configuration-options) below):
 
    ```yaml
-   admin_username: admin
-   admin_password: your_secure_password_here
    omada_url: https://192.168.1.10:8043
    omada_username: api_user
    omada_password: api_password
@@ -46,7 +44,8 @@ This guide walks you through installing and configuring the Captive Portal for g
 
 5. **Access Admin UI**
    - Open the **Captive Portal** panel in the Home Assistant sidebar
-   - Login with credentials from step 3
+   - On a fresh database, create the initial administrator in the setup
+     form. On an existing installation, sign in with your existing account.
 
 > **Note:** Any `http://<captive-portal-ip>:8080/...` URLs referenced
 > later in this guide apply **only** to the standalone deployment in
@@ -61,8 +60,6 @@ docker run -d \
   --name captive-portal \
   -p 8080:8080 \
   -v /path/to/data:/data \
-  -e ADMIN_USERNAME=admin \
-  -e ADMIN_PASSWORD=your_secure_password \
   -e OMADA_URL=https://192.168.1.10:8043 \
   -e OMADA_USERNAME=api_user \
   -e OMADA_PASSWORD=api_password \
@@ -97,8 +94,6 @@ docker run -d \
 
 | Setting | Description | Example |
 |---------|-------------|---------|
-| `admin_username` | Initial admin account username | `admin` |
-| `admin_password` | Initial admin account password | `SecurePass123!` |
 | `omada_url` | Omada controller base URL | `https://192.168.1.10:8043` |
 | `omada_username` | Omada API user | `portal_api` |
 | `omada_password` | Omada API password | `api_secret` |
@@ -118,6 +113,13 @@ docker run -d \
 > **Note:** Add-ons running on Home Assistant can use `http://supervisor/core` for HA URL with supervisor token auth automatically configured.
 
 ## Initial Setup
+
+Once the admin listener is running, open the Home Assistant panel or
+`/admin/login` on the standalone admin listener. For first-run setup,
+choose a username, email, and a password that meets the
+[new-password policy](admin_ui_walkthrough.md#new-password-policy). There
+is no default administrator password. Use **Accounts** to add staff
+with explicit roles after setup.
 
 ### 1. Configure TP-Link Omada Controller
 
@@ -189,6 +191,27 @@ curl -X POST http://<ip>:8080/api/vouchers \
 
 ## Troubleshooting
 
+### Upgrading existing staff accounts
+
+Back up the current installation before upgrading and keep the backup
+until you have verified that an existing active administrator can sign
+in. Upgrade preserves existing identities, roles, active status, and
+sign-in history; it does not force a password reset, promote an account,
+or reopen setup.
+
+The login, setup, account creation and self-service password change APIs
+accept at most **1 MiB (1,048,576 bytes) of JSON**, including JSON escape
+and field overhead. Exact legacy passwords still work for sign-in and
+current-password checks when their request fits in that envelope. If you
+use an unusually large legacy password, rotate it before upgrade if
+your existing release offers a supported workflow.
+
+After an HTTP `413` from a credential API, retry with compact JSON if
+formatting overhead was the cause. Never trim, normalize, or truncate
+the password. If the exact credential cannot fit, use the supported
+backup/restore and operator support path for your installation. Do not
+try to reopen bootstrap or edit password hashes.
+
 ### Guest Cannot Authenticate
 
 1. **Check Omada controller connectivity**: Admin UI → Settings → Controller Status
@@ -219,7 +242,7 @@ curl -X POST http://<ip>:8080/api/vouchers \
 
 ## Security Best Practices
 
-1. **Change default admin password** immediately
+1. **Choose a unique administrator passphrase** during setup
 2. **Use HTTPS** in production (configure reverse proxy with SSL certificate)
 3. **Restrict admin UI access** via firewall or VPN
 4. **Rotate HA tokens** periodically

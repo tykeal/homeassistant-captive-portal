@@ -12,9 +12,90 @@ from starlette.requests import Request
 from captive_portal.models.admin_user import AdminRole
 from captive_portal.security import password_hashing
 from tests.integration.admin_account_harness import STAFF_FIXTURE, account_listener, staff_client
+from tests.integration.omada_reload_harness import listeners
 
 PASSWORD_API = "/api/admin/auth/password"
 NEW_PASSWORD = "suede mountain cabinet"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("password", "allowed"),
+    [
+        ("sage river moo", False),
+        ("sage river moon", True),
+        ("  Héllo woodland snow " * 4, True),
+        ("🦉" * 128, True),
+        ("🦉" * 129, False),
+        ("long password\rhere", False),
+        ("long password\nhere", False),
+        ("long password\x00here", False),
+        ("123456789012345", False),
+        (" WILLOW@EXAMPLE.COM ", False),
+    ],
+)
+async def test_new_password_policy_parity(tmp_path: Path, password: str, allowed: bool) -> None:
+    """Enforce the same new-value policy across bootstrap, creation, and rotation."""
+    data = {"username": "willow", "email": "willow@example.com", "password": password}
+    async with listeners(tmp_path / "policy-bootstrap.sqlite") as (empty, _):
+        setup = await empty.client.post("/api/admin/auth/bootstrap", json=data)
+        assert setup.status_code == (201 if allowed else 422)
+    async with (
+        account_listener(
+            tmp_path / "policy-staff.sqlite", {"cedar": AdminRole.ADMIN, "willow": AdminRole.VIEWER}
+        ) as (
+            admin,
+            _,
+        ),
+        staff_client(admin, "cedar") as creator,
+        staff_client(admin, "willow") as rotator,
+    ):
+        # Use a distinct identifier for creation except when testing contextual rejection.
+        contextual = password == " WILLOW@EXAMPLE.COM "
+        create = data if contextual else {**data, "username": "alder", "email": "alder@example.com"}
+        added = await creator.post("/api/admin/accounts", json={**create, "role": "viewer"})
+        rotated = await rotator.post(
+            PASSWORD_API, json={"current_password": STAFF_FIXTURE, "new_password": password}
+        )
+        assert added.status_code == (201 if allowed else 422)
+        assert rotated.status_code == (204 if allowed else 422)
+        if not allowed:
+            assert (
+                setup.json()
+                == added.json()
+                == rotated.json()
+                == {"detail": "Choose a password that meets the new-password requirements."}
+            )
+
+
+@pytest.mark.asyncio
+async def test_password_openapi_matches_guarded_json_contract(tmp_path: Path) -> None:
+    """Document only the two passwords and the redacted response envelope."""
+    async with account_listener(tmp_path / "password-openapi.sqlite", {}) as (admin, _):
+        openapi = admin.app.openapi()
+        schemas = openapi["components"]["schemas"]
+        path = openapi["paths"][PASSWORD_API]["post"]
+        assert path["requestBody"]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/PasswordChangeRequest"
+        }
+        request = schemas["PasswordChangeRequest"]
+        assert request["additionalProperties"] is False
+        assert (
+            set(request["required"])
+            == set(request["properties"])
+            == {
+                "current_password",
+                "new_password",
+            }
+        )
+        responses = path["responses"]
+        assert set(responses) == {"204", "401", "403", "409", "413", "422", "429", "503"}
+        assert "content" not in responses["204"]
+        assert responses["204"]["headers"]["Cache-Control"]["schema"]["const"] == "no-store"
+        assert responses["429"]["headers"]["Retry-After"]["schema"]["minimum"] == 1
+        assert responses["422"]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/AccountErrorResponse"
+        }
 
 
 @pytest.mark.asyncio

@@ -16,6 +16,7 @@ from captive_portal.api.routes.account_boundary import (
     AccountUsername,
     account_authority,
     account_engine,
+    account_responses,
     account_security,
     clear_account_cookies,
 )
@@ -91,19 +92,19 @@ class AdminAccountResponse(BaseModel):
         )
 
 
-@router.get("")
+@router.get("", responses=account_responses(200, 401, 403, 503))
 async def list_admin_accounts(request: Request) -> list[AdminAccountResponse]:
     """List sorted account records for the active administrator."""
     accounts = await run_db_work(read_accounts, account_engine(request))
     return [AdminAccountResponse.from_account(account) for account in accounts]
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, responses=account_responses(201, 401, 403, 409, 413, 422, 503))
 async def create_admin_account(
     request: Request,
     account: AdminAccountCreate,
 ) -> AdminAccountResponse:
-    """Create an active account through the guarded transaction."""
+    """Create an active account as an administrator with matching CSRF."""
     created = await create_account(
         account_engine(request),
         account_authority(request),
@@ -113,14 +114,14 @@ async def create_admin_account(
     return AdminAccountResponse.from_account(created)
 
 
-@router.patch("/{admin_id}")
+@router.patch("/{admin_id}", responses=account_responses(200, 401, 403, 404, 409, 422, 503))
 async def update_admin_account(
     request: Request,
     response: Response,
     admin_id: UUID,
     updates: AdminAccountUpdate,
 ) -> AdminAccountResponse:
-    """Apply the proposed profile state; clear cookies on committed self-deactivation."""
+    """Edit profile fields as an administrator with matching CSRF."""
     updated, clear = await edit_account(
         account_engine(request),
         account_authority(request),
@@ -132,8 +133,10 @@ async def update_admin_account(
     return AdminAccountResponse.from_account(updated)
 
 
-@router.delete("/{admin_id}", status_code=204)
+@router.delete(
+    "/{admin_id}", status_code=204, responses=account_responses(204, 401, 403, 404, 409, 422, 503)
+)
 async def delete_admin_account(request: Request, admin_id: UUID) -> Response:
-    """Remove an account with durable audit and no response body."""
+    """Remove another account as an administrator with matching CSRF."""
     await remove_account(account_engine(request), account_authority(request), admin_id)
     return Response(status_code=204)

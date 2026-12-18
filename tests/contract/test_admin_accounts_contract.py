@@ -18,6 +18,44 @@ _FIELDS = {"id", "username", "email", "role", "active", "last_login_utc"}
 
 
 @pytest.mark.asyncio
+async def test_accounts_openapi_matches_guarded_json_contract(tmp_path: Path) -> None:
+    """Keep the request fields, public DTO, and safe failures visible to API clients."""
+    async with account_listener(tmp_path / "accounts-openapi.sqlite", {}) as (admin, _):
+        openapi = admin.app.openapi()
+        schemas = openapi["components"]["schemas"]
+        create = schemas["AdminAccountCreate"]
+        assert create["additionalProperties"] is False
+        assert (
+            set(create["required"])
+            == set(create["properties"])
+            == {"username", "email", "role", "password"}
+        )
+        dto = schemas["AdminAccountResponse"]
+        assert (
+            set(dto["required"])
+            == set(dto["properties"])
+            == {"id", "username", "email", "role", "active", "last_login_utc"}
+        )
+        assert set(schemas["AdminRole"]["enum"]) == {"viewer", "auditor", "operator", "admin"}
+        paths = openapi["paths"]
+        listing = paths[ACCOUNTS]["get"]["responses"]
+        assert set(listing) == {"200", "401", "403", "503"}
+        posted = paths[ACCOUNTS]["post"]["responses"]
+        assert set(posted) == {"201", "401", "403", "409", "413", "422", "503"}
+        item = paths[f"{ACCOUNTS}/{{admin_id}}"]
+        assert set(item["patch"]["responses"]) == {"200", "401", "403", "404", "409", "422", "503"}
+        assert set(item["delete"]["responses"]) == {"204", "401", "403", "404", "409", "422", "503"}
+        assert (
+            "requestBody" not in item["delete"]
+            and "content" not in item["delete"]["responses"]["204"]
+        )
+        assert posted["422"]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/AccountErrorResponse"
+        }
+        assert set(schemas["AccountErrorResponse"]["properties"]) == {"detail"}
+
+
+@pytest.mark.asyncio
 async def test_edit_openapi_fields_are_optional_and_nonnull(tmp_path: Path) -> None:
     """Keep clients' schema consistent with the accepted partial-edit contract."""
     async with account_listener(tmp_path / "schema.sqlite", {}) as (admin, _):

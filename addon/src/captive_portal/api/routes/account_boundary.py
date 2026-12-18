@@ -11,7 +11,7 @@ from fastapi import Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import AfterValidator, EmailStr, StringConstraints
+from pydantic import AfterValidator, BaseModel, EmailStr, StringConstraints
 from sqlalchemy.engine import Engine
 from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect
@@ -73,6 +73,41 @@ _ACCOUNT_ACTIONS: dict[tuple[str, str], AccountAction] = {
     ("DELETE", "/api/admin/accounts/{admin_id}"): "admin.account.delete",
 }
 _BOUNDED_ACTIONS = {*_CREDENTIAL_ACTIONS.values(), "admin.account.create"}
+
+_API_ERRORS = {
+    401: "The session or sign-in credentials are invalid.",
+    403: "Administrator access or matching CSRF is required, or the operation is forbidden.",
+    404: "The account was not found.",
+    409: "The operation conflicts with current account state.",
+    413: "Credential JSON exceeds 1,048,576 bytes.",
+    422: "The fields or credential values were rejected.",
+    429: "The credential attempt budget is exhausted.",
+    503: "Account storage or credential workers are temporarily unavailable.",
+}
+
+
+class AccountErrorResponse(BaseModel):
+    """Fixed safe detail; validation inputs are never included."""
+
+    detail: str
+
+
+def account_responses(success: int, *errors: int) -> dict[int | str, dict[str, Any]]:
+    """Document scoped no-store responses without FastAPI's default validation payload."""
+    cache_header: dict[str, dict[str, Any]] = {
+        "Cache-Control": {"schema": {"type": "string", "const": "no-store"}}
+    }
+    responses: dict[int | str, dict[str, Any]] = {success: {"headers": cache_header}}
+    for code in errors:
+        headers = dict(cache_header)
+        if code == 429:
+            headers["Retry-After"] = {"schema": {"type": "integer", "minimum": 1}}
+        responses[code] = {
+            "model": AccountErrorResponse,
+            "description": _API_ERRORS[code],
+            "headers": headers,
+        }
+    return responses
 
 
 def _check_username(username: str) -> str:

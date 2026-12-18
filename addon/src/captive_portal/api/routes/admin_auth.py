@@ -24,6 +24,7 @@ from captive_portal.api.routes.account_boundary import (
     AccountUsername,
     account_authority,
     account_engine,
+    account_responses,
     account_security,
     clear_account_cookies,
 )
@@ -102,7 +103,11 @@ class BootstrapResponse(BaseModel):
     role: str
 
 
-@router.post("/login", response_model=LoginResponse)
+@router.post(
+    "/login",
+    response_model=LoginResponse,
+    responses=account_responses(200, 401, 413, 422, 429, 503),
+)
 async def login(
     request: Request,
     response: Response,
@@ -143,9 +148,13 @@ async def login(
     )
 
 
-@router.post("/password", status_code=204)
+@router.post(
+    "/password",
+    status_code=204,
+    responses=account_responses(204, 401, 403, 409, 413, 422, 429, 503),
+)
 async def change_password(request: Request, data: PasswordChangeRequest) -> Response:
-    """Rotate the authenticated staff member's credential and require fresh sign-in."""
+    """Rotate the active staff member's credential with matching CSRF and clear both cookies."""
     await rotate_password(
         account_engine(request),
         account_authority(request),
@@ -186,7 +195,12 @@ async def logout(
     return {"message": "Logged out successfully"}
 
 
-@router.post("/bootstrap", response_model=BootstrapResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/bootstrap",
+    response_model=BootstrapResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=account_responses(201, 409, 413, 422, 503),
+)
 async def bootstrap_admin(
     request: Request,
     bootstrap_req: BootstrapRequest,
