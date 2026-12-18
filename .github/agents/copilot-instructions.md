@@ -42,7 +42,7 @@ uv run --project addon pre-commit run mypy -a
 
 ## Code Style
 
-Python 3.12+ (per `pyproject.toml` `requires-python = ">=3.12"`): Follow standard conventions
+Python 3.15 (per `addon/pyproject.toml` `requires-python = ">=3.15,<3.16"`): Follow standard conventions
 
 ## Recent Changes
 - 012-yaml-to-webui-config: Added Python 3.12+ with full type annotation coverage (mypy strict) + FastAPI 0.115+, SQLModel, Jinja2, Pydantic v2, cryptography (Fernet), httpx

@@ -75,7 +75,7 @@ jobs:
         with:
           enable-cache: true
           # Matches the add-on base image (addon/build.yaml)
-          python-version: '3.13'
+          python-version: '3.15'
 
       - name: 'Install locked dependencies'
         shell: bash

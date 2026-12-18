@@ -42,7 +42,7 @@ fail-under = 100
 ignore-init-module = true
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.15"
 strict = true
 
 [[tool.mypy.overrides]]
