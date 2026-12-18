@@ -11,7 +11,8 @@ results from the plan phase. Run commands from the worktree root.
 ## 1. Red: pin the route behavior and presentation
 
 Use the guest app and existing test DB/CSRF fixtures. Seed an in-window
-booking and its integration, or an active voucher with unused capacity.
+booking and its integration, or an otherwise redeemable `UNUSED` voucher
+with no activation timestamp and unused capacity.
 Set a nonempty VLAN allowlist on the integration or voucher for denial
 cases. Submit a VID outside that allowlist for a mismatch, and omit it
 for the missing-VID case.
