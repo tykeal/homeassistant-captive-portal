@@ -44,7 +44,7 @@ subject to the implementation and merge checkpoints below. No waiver needed.*
 | III. UX and interfaces | Reuse the same themed template and generic title across guest form methods and captive entry points. Document the copy contract; no API paths, formats, admin UI or configuration changes. |
 | IV. Performance | A fixed mapping and one request-local flag add no I/O, blocking calls or meaningful resource cost. Keep existing CI and performance gates; no additional lab baseline for this copy-only change. |
 | V. Compliance | Atomic SPDX-covered docs; DCO, signed commits, co-authorship, pre-commit and commit-message hooks. Keep later task-tracking commits separate from functional work. |
-| VI. Phases | Keep independent delivery checkpoints with green CI. This stage stops at planning; a later tasks phase records the implementation boundaries. |
+| VI. Phases | Deliver one independently testable implementation increment. The phase ends only after green CI and post-CI validation. |
 | Additional constraints | No secrets, dependencies or packaging changes. Preserve existing Home Assistant build validation, structured logging, audit contents and access controls. |
 
 ## Project Structure
@@ -81,22 +81,29 @@ tests/
 to `guest_errors.py`; neither validation nor persistence owns UI copy.
 Extend existing test patterns, not the lab or app architecture.
 
-## Phases and Checkpoints
+## Completed Planning Steps
 
-- **Phase 0 — Research**: Trace production GET/POST routing, actual denial
+- **Research**: Trace production GET/POST routing, actual denial
   and audit branches, and renderer behavior. Decisions and alternatives:
   [research.md](research.md).
-- **Phase 1 — Design**: Confirm no persistence changes in the
+- **Design**: Confirm no persistence changes in the
   [data model](data-model.md); freeze the
   [guest page contract](contracts/guest-network-denial.md) and
   [test quickstart](quickstart.md). Copilot context is unchanged because no
   technology is added. Spec Kit's setup, prerequisite and context scripts
   were not executed because they evaluate shell-generated assignments;
   verified the merged spec, branch, template and existing context directly.
-- **Phase 2 — Implementation planning only**: The future implementation
-  increment is a single copy-only change: Red on selector, renderer and
-  live-route expectations; Green by wiring the two audited denial exits and
-  suppressing only their retry markup; then refactor and run focused and
-  full gates. After CI is green, review synthetic pages against SC-002
-  before implementation merge. No `tasks.md`, code, backport or adjacent
-  feature work is part of this phase.
+
+## Single Implementation Phase
+
+Deliver one copy-only increment using the ordered steps in
+[tasks.md](tasks.md). Setup and baseline checks (T001–T002), US1
+Red–Green and the US2 and US3 checks (T003–T015) are steps within
+this phase, not separate phases. Fail the selector, renderer, and
+live-route expectations before wiring the two audited denial exits
+and suppressing only their retry markup.
+
+The phase checkpoint requires T016's focused and full checks and green CI,
+including the existing build and performance gates. Only after CI is green,
+complete T017's SC-002 validation with synthetic pages before merging the
+implementation. No backport or adjacent feature work is in scope.
