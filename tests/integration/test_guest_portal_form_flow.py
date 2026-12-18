@@ -10,15 +10,32 @@ extract the device MAC address without falling back to header sniffing.
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from collections.abc import Generator
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from html import unescape
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlmodel import Session, select
 
+from captive_portal.api.routes.guest_authorization.captive_request import CaptiveRequest
 from captive_portal.config.settings import AppSettings
 from captive_portal.guest_app import create_guest_app
+from captive_portal.models.access_grant import AccessGrant
+from captive_portal.models.audit_log import AuditLog
+from captive_portal.models.ha_integration_config import HAIntegrationConfig, IdentifierAttr
+from captive_portal.models.rental_control_event import RentalControlEvent
+from captive_portal.models.voucher import Voucher, VoucherStatus
 from captive_portal.persistence import database
+from captive_portal.security.rate_limiter import RateLimiter
+from captive_portal.services.vlan_validation_service import (
+    VlanValidationResult,
+    VlanValidationService,
+)
 
 from .conftest import extract_csrf_token
 
@@ -257,3 +274,276 @@ class TestGuestPortalFormFlow:
             "redirectUrl": "https://example.test/original",
         }.items():
             assert f'name="{name}" value="{value}"' in text
+
+
+@pytest.mark.parametrize(
+    "case", ["unknown_booking", "invalid_code", "unknown_voucher", "early", "limit"]
+)
+def test_non_network_denial_keeps_detail_and_retry(guest_client: TestClient, case: str) -> None:
+    """Keep non-network decisions, retry context and audit behavior unchanged."""
+    app = guest_client.app
+    assert isinstance(app, FastAPI)
+    start = datetime.now(UTC) + timedelta(days=1)
+    if case in {"unknown_booking", "early", "limit"}:
+        with Session(app.state.db_engine) as session:
+            session.add(
+                HAIntegrationConfig(
+                    integration_id="fixture", identifier_attr=IdentifierAttr.SLOT_CODE
+                )
+            )
+            if case == "early":
+                session.add(
+                    RentalControlEvent(
+                        integration_id="fixture",
+                        event_index=0,
+                        start_utc=start,
+                        end_utc=start + timedelta(days=1),
+                        slot_code="9012",
+                        raw_attributes="{}",
+                    )
+                )
+            session.commit()
+    if case == "limit":
+        limiter = RateLimiter(max_attempts=1)
+        app.dependency_overrides[RateLimiter] = lambda: limiter
+
+    code, status, detail, errors = {
+        "unknown_booking": ("9012", 404, "Booking not found", ["booking_not_found"]),
+        "invalid_code": ("X", 400, "Invalid authorization code", ["invalid_code_format"]),
+        "unknown_voucher": (
+            "FIXTURE01",
+            410,
+            "This code was not found.",
+            ["voucher_redemption_failed"],
+        ),
+        "early": (
+            "9012",
+            403,
+            (
+                f"Your booking begins on {start:%Y-%m-%d at %H:%M} UTC. "
+                "Early check-in is available 60 minutes before this time."
+            ),
+            ["booking_outside_window"],
+        ),
+        "limit": (
+            "9012",
+            429,
+            "Too many authorization attempts. Please try again later.",
+            ["booking_not_found", None],
+        ),
+    }[case]
+    form = guest_client.get("/guest/authorize")
+    data = {
+        "code": code,
+        "csrf_token": extract_csrf_token(form.text),
+        "client_mac": "AA-BB-CC-DD-EE-FF",
+        "site": "fixture-site",
+        "vid": "100",
+    }
+    if case == "limit":
+        first = guest_client.post("/guest/authorize", data=data)
+        assert first.status_code == 404
+    response = guest_client.post("/guest/authorize", data=data, follow_redirects=False)
+    assert response.status_code == status
+    assert response.headers["content-type"].startswith("text/html")
+    assert "location" not in response.headers
+    assert f"<p>{detail}</p>" in unescape(response.text)
+    if case == "early":
+        assert "<h1>Access is not available at this time.</h1>" in response.text
+    assert 'href="/guest/authorize?clientMac=AA-BB-CC-DD-EE-FF' in response.text
+    assert "site=fixture-site" in response.text
+    assert "vid=100" in response.text
+    assert "Try Again" in response.text
+    with Session(app.state.db_engine) as session:
+        assert not session.exec(select(AccessGrant)).all()
+        entries = session.exec(select(AuditLog).where(AuditLog.action == "guest.authorize")).all()
+        assert [(entry.meta or {}).get("error") for entry in entries] == errors
+        assert [entry.outcome for entry in entries] == (
+            ["denied", "rate_limited"] if case == "limit" else ["denied"]
+        )
+        if case == "limit":
+            assert (entries[-1].meta or {})["retry_after"] > 0
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+@pytest.mark.parametrize("credential", ["booking", "voucher"])
+@pytest.mark.parametrize(
+    ("vid", "reason", "detail"),
+    [
+        (
+            "3098",
+            "vlan_mismatch",
+            (
+                "Wi-Fi access isn't available from this connection. "
+                "Connect to the Wi-Fi network your host provided, then try again."
+            ),
+        ),
+        (
+            None,
+            "missing_vid",
+            (
+                "Close this page and reopen the portal from your device's Wi-Fi sign-in prompt, "
+                "not from a bookmark. If the prompt doesn't appear, ask your host for help."
+            ),
+        ),
+        (
+            "3098",
+            "unexpected_fixture_reason",
+            "Wi-Fi access couldn't be completed. Ask your host for help.",
+        ),
+    ],
+)
+def test_network_denial_only_shows_safe_guidance(
+    guest_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    credential: str,
+    vid: str | None,
+    reason: str,
+    detail: str,
+) -> None:
+    """Exercise existing denial exits with synthetic records and verify private audit/state."""
+    app = guest_client.app
+    assert isinstance(app, FastAPI)
+    engine = app.state.db_engine
+    code = "763912" if credential == "booking" else "FIXTUREVOUCHER"
+    with Session(engine) as session:
+        if credential == "booking":
+            now = datetime.now(UTC)
+            session.add(
+                HAIntegrationConfig(
+                    integration_id="fixture-calendar",
+                    identifier_attr=IdentifierAttr.SLOT_CODE,
+                    allowed_vlans=[3097],
+                )
+            )
+            session.add(
+                RentalControlEvent(
+                    integration_id="fixture-calendar",
+                    event_index=0,
+                    start_utc=now - timedelta(hours=1),
+                    end_utc=now + timedelta(hours=1),
+                    slot_code=code,
+                    raw_attributes="{}",
+                )
+            )
+        else:
+            session.add(Voucher(code=code, duration_minutes=60, allowed_vlans=[3097]))
+        session.commit()
+
+    async def unexpected_access(*_args: object, **_kwargs: object) -> None:
+        """Fail if a denied submission reaches reservation or controller completion."""
+        pytest.fail("A network denial must not reserve or complete authorization")
+
+    for boundary in ("reserve_booking", "reserve_voucher", "complete"):
+        monkeypatch.setattr(CaptiveRequest, boundary, unexpected_access)
+    if reason == "unexpected_fixture_reason":
+        validate = VlanValidationService._validate_vlan
+
+        def unexpected_reason(
+            self: VlanValidationService, raw: str | None, vlans: list[int] | None
+        ) -> VlanValidationResult:
+            """Replace only the diagnostic on an already denied result."""
+            result = validate(self, raw, vlans)
+            assert not result.allowed
+            return replace(result, reason=reason)
+
+        monkeypatch.setattr(VlanValidationService, "_validate_vlan", unexpected_reason)
+
+    form = guest_client.get("/guest/authorize")
+    csrf = extract_csrf_token(form.text)
+    device_mac = "AA-BB-CC-DD-EE-FF"
+    gateway_mac = "11-22-33-44-55-66"
+    site = "fixture-site"
+    ssid = "FixtureWiFi"
+    destination = "https://example.test/fixture-continuation"
+    fields = {"code": code, "csrf_token": csrf, "site": site}
+    if vid is not None:
+        fields["vid"] = vid
+    if method == "GET":
+        response = guest_client.get(
+            "/guest/authorize",
+            params={
+                **fields,
+                "clientMac": device_mac,
+                "gatewayMac": gateway_mac,
+                "ssidName": ssid,
+                "continue": destination,
+            },
+            follow_redirects=False,
+        )
+    else:
+        response = guest_client.post(
+            "/guest/authorize",
+            data={
+                **fields,
+                "client_mac": device_mac,
+                "gateway_mac": gateway_mac,
+                "ssid_name": ssid,
+                "continue_url": destination,
+            },
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 403
+    assert response.headers["content-type"].startswith("text/html")
+    assert "location" not in response.headers and "grant_id" not in response.cookies
+    with Session(engine) as session:
+        assert not session.exec(select(AccessGrant)).all()
+        if credential == "voucher":
+            voucher = session.get(Voucher, code)
+            assert voucher is not None
+            assert voucher.status == VoucherStatus.UNUSED and voucher.redeemed_count == 0
+            assert voucher.activated_utc is None and voucher.last_redeemed_utc is None
+        (entry,) = session.exec(select(AuditLog).where(AuditLog.action == "guest.authorize")).all()
+        assert entry.outcome == "denied"
+        assert (entry.target_type, entry.target_id) == (credential, code)
+        assert entry.meta is not None
+        assert entry.meta == {
+            "client_ip": entry.actor.removeprefix("guest@"),
+            "mac": device_mac.replace("-", ":"),
+            "error": "vlan_check_failed",
+            "vlan_allowed": False,
+            "vlan_reason": reason,
+            "vlan_device_vid": int(vid) if vid else None,
+            "vlan_allowed_vlans": [3097],
+        }
+
+    body = unescape(response.text)
+    assert "<h1>Access is not available at this time.</h1>" in body
+    assert '<p class="status-code">Error 403</p>' in body
+    assert "linear-gradient" in body
+    rendered_detail = re.search(r'<div class="error-details">\s*<p>(.*?)</p>', body)
+    assert rendered_detail is not None
+    assert rendered_detail.group(1) == detail
+    assert "retry_url" not in response.context
+    assert ">Try Again</a>" not in body
+    for private in (
+        code,
+        csrf,
+        site,
+        ssid,
+        gateway_mac,
+        device_mac,
+        device_mac.replace("-", ":"),
+        destination,
+        "fixture-continuation",
+        "fixture-calendar",
+        "3097",
+        "3098",
+        reason,
+        "vlan_check_failed",
+        "vlan_allowed_vlans",
+        "clientMac=",
+        "gatewayMac=",
+        "vid=",
+        "continue=",
+        "booking",
+        "voucher",
+        "code is",
+        '<div class="actions">',
+        'href="/guest/authorize',
+        "<input",
+        "<form",
+    ):
+        assert private.casefold() not in body.casefold()

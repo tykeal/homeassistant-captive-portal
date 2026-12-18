@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import HTTPException, status
 from sqlmodel import Session
 
+from captive_portal.guest_errors import network_denial_error
 from captive_portal.services.unified_code_service import CodeType, CodeValidationResult
 from captive_portal.services.vlan_validation_service import VlanValidationService
 from captive_portal.services.voucher_service import (
@@ -82,10 +83,7 @@ async def authorize_voucher(
                         **vlan_meta,
                     },
                 )
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="This code is not valid for your network.",
-                )
+                raise network_denial_error(decision_context.request, vlan_result.reason)
 
         if decision_context.captive_attempt is None:
             grant = await voucher_service.redeem(

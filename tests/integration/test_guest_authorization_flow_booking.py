@@ -4,6 +4,7 @@
 
 """Integration tests for guest authorization flow with booking code."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -13,6 +14,10 @@ from sqlmodel import Session
 from captive_portal.app import create_app
 from captive_portal.models.ha_integration_config import HAIntegrationConfig, IdentifierAttr
 from captive_portal.models.rental_control_event import RentalControlEvent
+from captive_portal.services.vlan_validation_service import (
+    VlanValidationResult,
+    VlanValidationService,
+)
 
 from .conftest import extract_csrf_token
 
@@ -95,3 +100,80 @@ class TestGuestAuthorizationFlowBooking:
 
         # Should redirect to auth
         assert response.status_code in [200, 302, 307]
+
+
+@pytest.mark.parametrize(
+    ("vid", "unknown", "detail"),
+    [
+        (
+            "3098",
+            False,
+            (
+                "Wi-Fi access isn't available from this connection. "
+                "Connect to the Wi-Fi network your host provided, then try again."
+            ),
+        ),
+        (
+            None,
+            False,
+            (
+                "Close this page and reopen the portal from your device's Wi-Fi sign-in prompt, "
+                "not from a bookmark. If the prompt doesn't appear, ask your host for help."
+            ),
+        ),
+        ("3098", True, "Wi-Fi access couldn't be completed. Ask your host for help."),
+    ],
+)
+def test_network_denial_on_combined_app_keeps_json_shape(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    vid: str | None,
+    unknown: bool,
+    detail: str,
+) -> None:
+    """Keep JSON-only detail safe for already-denied network decisions."""
+    now = datetime.now(UTC)
+    db_session.add(
+        HAIntegrationConfig(
+            integration_id="fixture-calendar",
+            identifier_attr=IdentifierAttr.SLOT_CODE,
+            allowed_vlans=[3097],
+        )
+    )
+    db_session.add(
+        RentalControlEvent(
+            integration_id="fixture-calendar",
+            event_index=0,
+            start_utc=now - timedelta(hours=1),
+            end_utc=now + timedelta(hours=1),
+            slot_code="763912",
+            raw_attributes="{}",
+        )
+    )
+    db_session.commit()
+    if unknown:
+        validate = VlanValidationService.validate_booking_vlan
+
+        def unexpected_reason(
+            self: VlanValidationService, raw: str | None, integration: HAIntegrationConfig
+        ) -> VlanValidationResult:
+            """Keep the original denial but supply an unrecognized reason."""
+            result = validate(self, raw, integration)
+            assert not result.allowed
+            return replace(result, reason="unexpected_fixture_reason")
+
+        monkeypatch.setattr(VlanValidationService, "validate_booking_vlan", unexpected_reason)
+
+    client = TestClient(create_app())
+    form = client.get("/guest/authorize")
+    fields = {
+        "code": "763912",
+        "csrf_token": extract_csrf_token(form.text),
+        "client_mac": "AA-BB-CC-DD-EE-FF",
+    }
+    if vid is not None:
+        fields["vid"] = vid
+    response = client.post("/guest/authorize", data=fields, follow_redirects=False)
+    assert response.status_code == 403
+    assert response.headers["content-type"] == "application/json"
+    assert response.json() == {"detail": detail}

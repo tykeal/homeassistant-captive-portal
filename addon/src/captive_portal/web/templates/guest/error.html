@@ -139,9 +139,11 @@ SPDX-License-Identifier: Apache-2.0
         <p class="status-code">Error {{ status_code }}</p>
         {% endif %}
 
+        {% if not suppress_retry | default(false) %}
         <div class="actions">
             <a href="{{ retry_url | default(rp + '/guest/authorize') }}" class="btn btn-primary">Try Again</a>
         </div>
+        {% endif %}
     </div>
 </body>
 </html>

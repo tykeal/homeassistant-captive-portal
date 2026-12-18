@@ -53,6 +53,7 @@ from captive_portal.services import guest_omada_monitor as module
 from captive_portal.services.audit_service import AuditService
 from captive_portal.services.captive_attempt_service import CaptiveAttemptService
 
+from .conftest import extract_csrf_token
 from .omada_reload_harness import listeners
 from .test_omada_guest_reload import _seed_codes, _submit_code
 
@@ -106,6 +107,62 @@ def _assert_audit(engine: Engine, reason: str | None) -> None:
             [] if reason is None else [reason]
         )
         assert all("private-" not in str(entry.meta) for entry in audit)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("vid", "vlans", "reason"), [("100", [100], "allowed"), (None, None, "skipped")]
+)
+async def test_permitted_voucher_keeps_success_and_accounting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    vid: str | None,
+    vlans: list[int] | None,
+    reason: str,
+) -> None:
+    """Pin checked-controller success with a matching VID and without a restriction."""
+    writes = 0
+
+    async def authorize(_adapter: OmadaLegacyAdapter, **_kwargs: object) -> dict[str, str]:
+        """Return confirmed synthetic authorization."""
+        nonlocal writes
+        writes += 1
+        return {"grant_id": "confirmed", "status": "active"}
+
+    monkeypatch.setattr(module, "build_checked_omada_config", _probe)
+    monkeypatch.setattr(module.GuestOmadaMonitor, "run", _hold_ticks)
+    monkeypatch.setattr(OmadaLegacyAdapter, "authorize", authorize)
+    async with listeners(tmp_path / "permitted.sqlite") as (ingress, guest):
+        engine = ingress.app.state.db_engine
+        with Session(engine) as session:
+            assert save_settings(session, _enable) is not None
+            session.add(Voucher(code="PINNED01", duration_minutes=60, allowed_vlans=vlans))
+            session.commit()
+        await guest.app.state.captive_omada.poll()
+        form = await guest.client.get("/guest/authorize")
+        data = {
+            "code": "PINNED01",
+            "csrf_token": extract_csrf_token(form.text),
+            "client_mac": "AA-BB-CC-DD-EE-FF",
+        }
+        if vid is not None:
+            data["vid"] = vid
+        response = await guest.client.post("/guest/authorize", data=data, follow_redirects=False)
+        assert response.status_code == 303
+        assert response.headers["location"] == "/guest/welcome"
+        assert writes == 1
+        with Session(engine) as session:
+            (grant,) = session.exec(select(AccessGrant)).all()
+            assert grant.status == GrantStatus.ACTIVE
+            assert response.cookies["grant_id"] == str(grant.id)
+            voucher = session.get(Voucher, "PINNED01")
+            assert voucher is not None and voucher.redeemed_count == 1
+            assert voucher.status == VoucherStatus.ACTIVE and voucher.activated_utc is not None
+            (entry,) = session.exec(
+                select(AuditLog).where(AuditLog.action == "guest.authorize")
+            ).all()
+            assert entry.outcome == "success" and entry.target_id == str(grant.id)
+            assert (entry.meta or {})["vlan_reason"] == reason
 
 
 @pytest.mark.asyncio

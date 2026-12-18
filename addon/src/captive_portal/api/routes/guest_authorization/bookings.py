@@ -12,6 +12,7 @@ from typing import Any, NoReturn
 from fastapi import HTTPException, Request, status
 from sqlmodel import Session, select
 
+from captive_portal.guest_errors import network_denial_error
 from captive_portal.models.access_grant import AccessGrant, GrantStatus
 from captive_portal.models.ha_integration_config import HAIntegrationConfig
 from captive_portal.models.rental_control_event import RentalControlEvent
@@ -208,10 +209,7 @@ async def _validate_booking_vlan(
             **vlan_meta,
         },
     )
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="This code is not valid for your network.",
-    )
+    raise network_denial_error(decision_context.request, vlan_result.reason)
 
 
 def _prepare_booking_window(match: _BookingMatch) -> _BookingWindow:

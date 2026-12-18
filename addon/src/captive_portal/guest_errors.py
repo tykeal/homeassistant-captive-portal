@@ -6,11 +6,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
-from starlette.exceptions import HTTPException
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from captive_portal._version import __version__
 
@@ -31,6 +31,35 @@ _FRIENDLY_MESSAGES = {
     503: "The service is temporarily unavailable. Please try again later.",
 }
 
+_NETWORK_DENIAL_DETAILS = {
+    "vlan_mismatch": (
+        "Wi-Fi access isn't available from this connection. "
+        "Connect to the Wi-Fi network your host provided, then try again."
+    ),
+    "missing_vid": (
+        "Close this page and reopen the portal from your device's Wi-Fi sign-in prompt, "
+        "not from a bookmark. If the prompt doesn't appear, ask your host for help."
+    ),
+}
+_NETWORK_DENIAL_FALLBACK = "Wi-Fi access couldn't be completed. Ask your host for help."
+
+
+def network_denial_error(request: Request, reason: str | None) -> HTTPException:
+    """Present an existing network denial without exposing request or audit data.
+
+    Args:
+        request: Current request, whose guest retry action will be suppressed.
+        reason: Internal classification of the already-denied network check.
+
+    Returns:
+        A 403 exception with fixed public detail, including for unknown reasons.
+    """
+    request.state.suppress_guest_retry = True
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=_NETWORK_DENIAL_DETAILS.get(reason or "", _NETWORK_DENIAL_FALLBACK),
+    )
+
 
 def register_guest_exception_handlers(app: FastAPI) -> None:
     """Register guest-friendly HTML exception handlers on *app*.
@@ -39,10 +68,10 @@ def register_guest_exception_handlers(app: FastAPI) -> None:
         app: Guest FastAPI application.
     """
 
-    @app.exception_handler(HTTPException)
+    @app.exception_handler(StarletteHTTPException)
     async def guest_http_exception_handler(
         request: Request,
-        exc: HTTPException,
+        exc: StarletteHTTPException,
     ) -> HTMLResponse:
         """Render a friendly HTML error page for guest portal errors.
 
@@ -59,21 +88,25 @@ def register_guest_exception_handlers(app: FastAPI) -> None:
             "Something went wrong",
         )
 
-        retry_query = getattr(request.state, "retry_query", "")
-        rp = request.scope.get("root_path", "")
-        retry_url = f"{rp}/guest/authorize"
-        if retry_query:
-            retry_url += f"?{retry_query}"
+        suppress_retry = getattr(request.state, "suppress_guest_retry", False) is True
+        context = {
+            "error_message": error_message,
+            "error_title": friendly_title,
+            "status_code": exc.status_code,
+            "suppress_retry": suppress_retry,
+        }
+        if not suppress_retry:
+            retry_query = getattr(request.state, "retry_query", "")
+            rp = request.scope.get("root_path", "")
+            retry_url = f"{rp}/guest/authorize"
+            if retry_query:
+                retry_url += f"?{retry_query}"
+            context["retry_url"] = retry_url
 
         return templates.TemplateResponse(
             request=request,
             name="guest/error.html",
-            context={
-                "error_message": error_message,
-                "error_title": friendly_title,
-                "status_code": exc.status_code,
-                "retry_url": retry_url,
-            },
+            context=context,
             status_code=exc.status_code,
         )
 
