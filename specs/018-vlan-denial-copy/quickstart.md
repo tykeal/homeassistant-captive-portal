@@ -12,6 +12,9 @@ results from the plan phase. Run commands from the worktree root.
 
 Use the guest app and existing test DB/CSRF fixtures. Seed an in-window
 booking and its integration, or an active voucher with unused capacity.
+Set a nonempty VLAN allowlist on the integration or voucher for denial
+cases. Submit a VID outside that allowlist for a mismatch, and omit it
+for the missing-VID case.
 Start from the rendered form to get a real CSRF token. Use the existing
 query fields for GET submission and form fields for POST; include valid
 synthetic device context so the request reaches the intended decision.
@@ -38,8 +41,11 @@ Use actual lookup and VLAN validation, not a stubbed route or exception.
   fixtures); unknown booking and invalid/unknown voucher as applicable;
   out-of-window booking 403; and rate-limit denial. Check existing status,
   guest detail, retry behavior (including any preserved query on
-  non-network errors), and access decision. Check that the combined app
-  still emits the existing JSON detail shape with no internal reason.
+  non-network errors), and access decision.
+- On the combined app, assert HTTP 403 and the unchanged JSON error shape
+  for mismatch, missing VID, and the neutral fallback. Compare `detail`
+  exactly with the corresponding contract text and verify no internal
+  reason is serialized.
 
 Run the new focused tests before production edits and confirm failures are
 due to copy or retry presentation, not fixture setup. Reuse
@@ -70,9 +76,10 @@ under the normal constitutional gates.
 
 ## 3. Review synthetic pages after green CI
 
-Use mock pages with no credential or network details. For each of the two
-recognized cases, at least four of five representative readers should
-identify the right next step within 30 seconds without assuming they need
-a replacement code. Record aggregate pass counts and times, not identities
+Show both mock pages to the same five representative readers, without
+credential or network details. Count a reader as passing only if they
+identify the right next step for both messages within 30 seconds per
+message and do not assume they need a replacement code. At least four
+readers must pass. Record aggregate pass counts and times, not identities
 or credentials. This checks SC-002 without contacting real controllers or
 using live bookings, vouchers, or topology.
