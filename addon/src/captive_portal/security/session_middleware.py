@@ -15,9 +15,9 @@ from uuid import UUID
 
 from fastapi import HTTPException, Request, Response, status
 from pydantic import BaseModel
+from sqlalchemy import bindparam, inspect, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
-from sqlmodel import Session, col, select
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.types import ASGIApp
 
@@ -25,6 +25,18 @@ from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.persistence.database import run_db_work
 
 logger = logging.getLogger(__name__)
+
+_ACCOUNT_COLUMNS = inspect(AdminUser).local_table.c
+_PRINCIPAL_QUERY = select(
+    _ACCOUNT_COLUMNS.id,
+    _ACCOUNT_COLUMNS.role,
+    _ACCOUNT_COLUMNS.version,
+    _ACCOUNT_COLUMNS.session_generation,
+).where(
+    _ACCOUNT_COLUMNS.id == bindparam("account_id"),
+    _ACCOUNT_COLUMNS.active.is_(True),
+    _ACCOUNT_COLUMNS.session_generation == bindparam("generation"),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -336,18 +348,15 @@ class SessionMiddleware(BaseHTTPMiddleware):
 
 
 def _read_principal(engine: Engine, account_id: UUID, generation: int) -> StaffPrincipal | None:
-    """Load only the principal projection and filter by current status and generation."""
-    with Session(engine) as db:
-        row = db.exec(
-            select(AdminUser.id, AdminUser.role, AdminUser.version, AdminUser.session_generation)
-            .where(col(AdminUser.id) == account_id)
-            .where(col(AdminUser.active).is_(True))
-            .where(col(AdminUser.session_generation) == generation)
+    """Run a fresh primary-key projection without constructing an ORM session."""
+    with engine.connect() as connection:
+        row = connection.execute(
+            _PRINCIPAL_QUERY, {"account_id": account_id, "generation": generation}
         ).first()
-        if row is None:
-            return None
-        user_id, role, version, current_generation = row
-        return StaffPrincipal(user_id, AdminRole(role), version, current_generation)
+    if row is None:
+        return None
+    user_id, role, version, current_generation = row
+    return StaffPrincipal(user_id, AdminRole(role), version, current_generation)
 
 
 def _renews_activity(request: Request) -> bool:
