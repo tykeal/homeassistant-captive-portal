@@ -169,6 +169,7 @@ jobs:
     runs-on: 'ubuntu-latest'
     outputs:
       matrix_json: "${{ steps.python-build.outputs.matrix_json }}"
+      build_python_version: "${{ steps.python-build.outputs.build_python_version }}"
       artefact_name: "${{ steps.python-build.outputs.artefact_name }}"
       artefact_path: "${{ steps.python-build.outputs.artefact_path }}"
     permissions:
@@ -399,6 +400,9 @@ jobs:
         # yamllint disable-line rule:line-length
         uses: lfreleng-actions/python-sbom-action@639001a0def8109e045818dfb3ee82cf602657af  # v0.1.4
         with:
+          # The action defaults to Python 3.12, which no longer
+          # satisfies requires-python; use the version the build chose.
+          python_version: "${{ needs.python-build.outputs.build_python_version }}"
           include_dev: "false"
           sbom_format: "both"
           path_prefix: 'addon/'
