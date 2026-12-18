@@ -14,7 +14,7 @@ from captive_portal.integrations.ha_errors import HAConnectionError
 
 
 @pytest_asyncio.fixture
-async def ha_client() -> AsyncGenerator[HAClient, None]:
+async def ha_client() -> AsyncGenerator[HAClient]:
     """Create HAClient with mocked transport."""
     client = HAClient(base_url="http://ha-test.local/api", token="test-token")
     yield client

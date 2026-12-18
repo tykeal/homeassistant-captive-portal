@@ -66,7 +66,7 @@ def set_db_engine(engine: Engine) -> None:
 
 
 # Dependency: DB session
-def get_db_session(request: Request = _NO_REQUEST) -> Generator[Session, None, None]:
+def get_db_session(request: Request = _NO_REQUEST) -> Generator[Session]:
     """Get database session dependency.
 
     Yields:

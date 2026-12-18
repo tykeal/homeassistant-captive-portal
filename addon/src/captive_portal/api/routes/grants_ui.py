@@ -162,7 +162,7 @@ async def extend_grant(
     minutes_raw = form.get("minutes", "")
     try:
         minutes = int(minutes_raw)  # type: ignore[arg-type]
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         logger.warning("Invalid minutes value '%s' for grant extend %s", minutes_raw, grant_id)
         return safe_admin_redirect(
             root,

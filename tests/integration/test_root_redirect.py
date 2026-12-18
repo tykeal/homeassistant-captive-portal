@@ -20,7 +20,7 @@ from captive_portal.persistence import database
 
 
 @contextmanager
-def _make_client(root_path: str = "") -> Generator[TestClient, None, None]:
+def _make_client(root_path: str = "") -> Generator[TestClient]:
     """Create a TestClient backed by a temporary database.
 
     The temporary database file is removed on cleanup.

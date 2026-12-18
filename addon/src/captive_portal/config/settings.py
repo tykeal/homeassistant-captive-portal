@@ -238,7 +238,7 @@ class AppSettings(BaseModel):
                 addon_options = json.load(fh)
                 if not isinstance(addon_options, dict):
                     addon_options = {}
-        except (FileNotFoundError, json.JSONDecodeError, OSError):
+        except FileNotFoundError, json.JSONDecodeError, OSError:
             pass
 
         defaults = cls()
@@ -304,7 +304,7 @@ class AppSettings(BaseModel):
                 addon_options = json.load(fh)
                 if not isinstance(addon_options, dict):
                     addon_options = {}
-        except (FileNotFoundError, json.JSONDecodeError, OSError):
+        except FileNotFoundError, json.JSONDecodeError, OSError:
             pass
 
         rev_addon: dict[str, str] = {v: k for k, v in MIGRATION_ADDON_MAP.items()}

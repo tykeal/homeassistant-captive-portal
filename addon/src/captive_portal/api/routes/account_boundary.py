@@ -309,7 +309,7 @@ class AccountRoute(APIRoute):
             PasswordPolicyUnavailable,
         ):
             return await _denial(request, action, Reason.UNAVAILABLE)
-        except (RequestValidationError, HTTPException, ClientDisconnect):
+        except RequestValidationError, HTTPException, ClientDisconnect:
             return await _denial(request, action, Reason.VALIDATION)
         except Exception:  # noqa: BLE001 - Exception messages at this boundary may contain secrets.
             logger.error("Account request could not be completed")

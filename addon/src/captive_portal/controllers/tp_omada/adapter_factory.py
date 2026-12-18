@@ -141,7 +141,7 @@ async def _checked_openapi(selection_input: OmadaSelectionInput) -> OmadaRuntime
         async with asyncio.timeout(3):
             await client.get_access_token()
             await adapter.get_site_id()
-    except (OmadaClientError, TimeoutError, ValueError):
+    except OmadaClientError, TimeoutError, ValueError:
         return None
     return runtime
 
@@ -159,7 +159,7 @@ async def _checked_legacy(selection_input: OmadaSelectionInput) -> OmadaRuntimeC
     try:
         async with asyncio.timeout(3):
             await client.check_hotspot_login()
-    except (OmadaClientError, TimeoutError, ValueError):
+    except OmadaClientError, TimeoutError, ValueError:
         return None
     return runtime
 

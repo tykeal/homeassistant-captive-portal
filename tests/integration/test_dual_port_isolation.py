@@ -79,14 +79,14 @@ def guest_app(settings: AppSettings) -> FastAPI:
 
 
 @pytest.fixture
-def ingress_client(ingress_app: FastAPI) -> Generator[TestClient, None, None]:
+def ingress_client(ingress_app: FastAPI) -> Generator[TestClient]:
     """Test client for ingress app (with lifespan)."""
     with TestClient(ingress_app) as client:
         yield client
 
 
 @pytest.fixture
-def guest_client(guest_app: FastAPI) -> Generator[TestClient, None, None]:
+def guest_client(guest_app: FastAPI) -> Generator[TestClient]:
     """Test client for guest app (with lifespan)."""
     with TestClient(guest_app) as client:
         yield client

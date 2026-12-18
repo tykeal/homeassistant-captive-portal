@@ -17,7 +17,7 @@ from captive_portal.persistence import database
 
 
 @pytest.fixture
-def db_engine() -> Generator[Engine, None, None]:
+def db_engine() -> Generator[Engine]:
     """Create test database engine (temporary file-based SQLite)."""
     import os
     import tempfile
@@ -59,7 +59,7 @@ def db_engine() -> Generator[Engine, None, None]:
 
 
 @pytest.fixture
-def db_session(db_engine: Engine) -> Generator[Session, None, None]:
+def db_session(db_engine: Engine) -> Generator[Session]:
     """Create test database session."""
     with Session(db_engine) as session:
         yield session
@@ -139,7 +139,7 @@ def app(db_engine: Engine) -> FastAPI:
     test_app.include_router(integrations_ui.router)
 
     # Override the get_session dependency to use the test database
-    def get_test_session() -> Generator[Session, None, None]:
+    def get_test_session() -> Generator[Session]:
         """Get test database session."""
         with Session(db_engine) as session:
             yield session
@@ -158,7 +158,7 @@ def client(app: FastAPI) -> TestClient:
 
 
 @pytest_asyncio.fixture
-async def async_client(app: FastAPI) -> AsyncGenerator[Any, None]:
+async def async_client(app: FastAPI) -> AsyncGenerator[Any]:
     """Create async test client for performance testing."""
     from httpx import ASGITransport, AsyncClient
 
@@ -167,7 +167,7 @@ async def async_client(app: FastAPI) -> AsyncGenerator[Any, None]:
 
 
 @pytest.fixture
-def admin_user(db_session: Session) -> Generator[Any, None, None]:
+def admin_user(db_session: Session) -> Generator[Any]:
     """Create a test admin user (available for all tests)."""
     from captive_portal.models.admin_user import AdminUser
     from captive_portal.security.password_hashing import hash_password

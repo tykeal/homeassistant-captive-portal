@@ -118,7 +118,7 @@ def parse_bulk_create_form(
     count_raw = form.get("count", "")
     try:
         count = int(count_raw)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return form_error_redirect(root, "Count+must+be+a+positive+integer")
     if count < 1 or count > 100:
         return form_error_redirect(root, "Count+must+be+between+1+and+100")
@@ -126,7 +126,7 @@ def parse_bulk_create_form(
     duration_raw = form.get("duration_minutes", "")
     try:
         duration = int(duration_raw)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return form_error_redirect(root, "Duration+must+be+between+1+and+43200+minutes")
     if duration < 1 or duration > 43200:
         return form_error_redirect(root, "Duration+must+be+between+1+and+43200+minutes")
@@ -134,7 +134,7 @@ def parse_bulk_create_form(
     max_devices_raw = form.get("max_devices", "1")
     try:
         max_devices = int(max_devices_raw)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return form_error_redirect(root, "Max+devices+must+be+a+positive+integer")
     if max_devices < 1:
         return form_error_redirect(root, "Max+devices+must+be+at+least+1")

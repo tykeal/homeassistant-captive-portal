@@ -19,7 +19,7 @@ def guest_app() -> FastAPI:
 
 
 @pytest.fixture
-def guest_client(guest_app: FastAPI) -> Generator[TestClient, None, None]:
+def guest_client(guest_app: FastAPI) -> Generator[TestClient]:
     """Create test client with lifespan (DB initialized)."""
     with TestClient(guest_app) as client:
         yield client

@@ -55,7 +55,7 @@ def _extract_input_values(html: str) -> dict[str, str | None]:
 
 
 @pytest.fixture
-def admin_role_user(db_session: Session) -> Generator[AdminUser, None, None]:
+def admin_role_user(db_session: Session) -> Generator[AdminUser]:
     """Create an admin-role user for testing.
 
     Args:

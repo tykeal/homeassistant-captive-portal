@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 @pytest.mark.asyncio
 @pytest.mark.performance
-async def test_admin_grants_list_500_grants_p95(async_client: "AsyncClient") -> None:
+async def test_admin_grants_list_500_grants_p95(async_client: AsyncClient) -> None:
     """
     Benchmark admin grants list with 500 grants.
 
@@ -100,7 +100,7 @@ async def test_admin_grants_list_500_grants_p95(async_client: "AsyncClient") -> 
 @pytest.mark.asyncio
 @pytest.mark.performance
 async def test_admin_vouchers_list_200_vouchers_p95(
-    async_client: "AsyncClient",
+    async_client: AsyncClient,
 ) -> None:
     """Benchmark admin vouchers HTML list with 200 vouchers.
 
@@ -174,7 +174,7 @@ async def test_admin_vouchers_list_200_vouchers_p95(
 @pytest.mark.asyncio
 @pytest.mark.performance
 async def test_admin_voucher_create_p95(
-    async_client: "AsyncClient",
+    async_client: AsyncClient,
 ) -> None:
     """
     Benchmark admin voucher creation endpoint.

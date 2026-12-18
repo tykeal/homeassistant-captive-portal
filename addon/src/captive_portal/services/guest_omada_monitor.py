@@ -228,7 +228,7 @@ class GuestOmadaMonitor:
                 self._next_check = start + 2
                 return
             await self._refresh(config, prior)
-        except (SQLAlchemyError, TimeoutError, ValueError):
+        except SQLAlchemyError, TimeoutError, ValueError:
             if epoch == self._invalidation:
                 self._forget_snapshot()
             logger.warning("Could not refresh checked Omada settings")
@@ -306,7 +306,7 @@ class GuestOmadaMonitor:
         """Return local evidence and a truthful retry state for the captive form."""
         try:
             config, report = await self._db(read_settings_metadata, self.engine)
-        except (SQLAlchemyError, TimeoutError, ValueError):
+        except SQLAlchemyError, TimeoutError, ValueError:
             self._forget_snapshot()
             return None, "unavailable"
         state = guest_display_state(config, report, datetime.now(UTC))

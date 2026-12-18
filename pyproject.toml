@@ -3,7 +3,7 @@
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
+target-version = "py315"
 # The add-on package lives under addon/src; tell isort it is first-party.
 src = ["addon/src", "."]
 

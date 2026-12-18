@@ -58,7 +58,7 @@ def _total_pages(result: dict[str, Any], current_page: int) -> int:
     """Return a safe total page count from a response result."""
     try:
         total_pages = int(result.get("totalPage", current_page))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return current_page
     return max(total_pages, current_page)
 

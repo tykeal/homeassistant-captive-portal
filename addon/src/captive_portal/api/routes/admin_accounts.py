@@ -80,7 +80,7 @@ class AdminAccountResponse(BaseModel):
     last_login_utc: datetime | None
 
     @classmethod
-    def from_account(cls, account: AdminUser) -> "AdminAccountResponse":
+    def from_account(cls, account: AdminUser) -> AdminAccountResponse:
         """Construct only public fields and normalize SQLite dates to UTC."""
         return cls(
             id=account.id,

@@ -41,7 +41,7 @@ from .conftest import extract_csrf_token
 
 
 @pytest.fixture
-def guest_client() -> Generator[TestClient, None, None]:
+def guest_client() -> Generator[TestClient]:
     """Create a guest-app TestClient with a file-backed DB.
 
     A file-backed DB is used instead of ``:memory:`` because

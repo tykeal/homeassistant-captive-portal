@@ -37,7 +37,7 @@ def _blocklist() -> bytes:
     try:
         resource = files(__package__).joinpath("data", "pwned-passwords-top-100k.bin")
         return load_blocklist(resource, _SHA256)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         raise PasswordPolicyUnavailable("Password policy unavailable") from None
 
 

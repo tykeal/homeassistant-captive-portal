@@ -78,7 +78,7 @@ def get_audit_service(session: Session = Depends(get_session)) -> AuditService:
 
 def _get_optional_session(
     request: Request,
-) -> Generator[Session | None, None, None]:
+) -> Generator[Session | None]:
     """Yield a database session only for GET form submissions.
 
     Args:

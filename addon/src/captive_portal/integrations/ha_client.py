@@ -292,7 +292,7 @@ class HAClient:
         await self.close()
 
 
-def get_ha_client(request: Request) -> "HAClient":
+def get_ha_client(request: Request) -> HAClient:
     """FastAPI dependency that returns the HAClient from app state.
 
     Args:

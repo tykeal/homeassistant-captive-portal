@@ -254,7 +254,7 @@ async def _settings_page_state(session: Session, app_state: Any) -> dict[str, An
         else:
             config, report = await monitor.read_current_settings()
         guest_status = guest_display_state(config, report, datetime.now(UTC))
-    except (SQLAlchemyError, TimeoutError, ValueError):
+    except SQLAlchemyError, TimeoutError, ValueError:
         logger.warning("Could not read Omada settings and guest status")
         return {"config": OmadaConfig(), "guest_status": "unavailable", "admin_status": "Not run"}
 

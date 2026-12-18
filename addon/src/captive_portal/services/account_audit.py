@@ -65,7 +65,7 @@ class AuditIdentity:
     role: AdminRole | None
 
     @classmethod
-    def from_account(cls, account: AdminUser) -> "AuditIdentity":
+    def from_account(cls, account: AdminUser) -> AuditIdentity:
         """Build a snapshot only from an already resolved account."""
         return cls(account.id, account.username, account.role)
 

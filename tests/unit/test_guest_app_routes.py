@@ -68,7 +68,7 @@ def guest_app() -> FastAPI:
 
 
 @pytest.fixture
-def guest_client(guest_app: FastAPI) -> Generator[TestClient, None, None]:
+def guest_client(guest_app: FastAPI) -> Generator[TestClient]:
     """Create test client for the guest app (no lifespan needed for 404 checks)."""
     with TestClient(guest_app, raise_server_exceptions=False) as client:
         yield client
