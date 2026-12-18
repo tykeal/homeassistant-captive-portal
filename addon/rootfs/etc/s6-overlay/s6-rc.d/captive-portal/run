@@ -11,7 +11,7 @@ bashio::log.info "Starting captive portal (log_level=${log_level})..."
 # Retrieve the ingress entry path so the app can generate correct URLs
 # when served behind the Home Assistant ingress proxy.
 declare ingress_entry
-ingress_entry=$(bashio::addon.ingress_entry)
+ingress_entry=$(bashio::app.ingress_entry)
 bashio::log.info "Ingress entry configured for captive portal ingress."
 
 # Omada controller settings are now managed via the web UI and stored
