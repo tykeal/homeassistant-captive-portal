@@ -73,7 +73,7 @@ async def test_accounts_nav_guard_and_api_shell(tmp_path: Path, role: AdminRole,
         page = await client.get(f"{root}{_PAGE}")
         assert page.status_code == (200 if allowed else 403)
         assert "cedar@example.com" not in page.text and "willow@example.com" not in page.text
-        assert page.headers["Cache-Control"] == "no-store"
+        assert "no-store" in page.headers["Cache-Control"].split(", ")
         if not allowed:
             assert f"{root}{ACCOUNTS}" not in page.text
             return
@@ -109,3 +109,36 @@ async def test_accounts_self_demotion_hides_ui_without_signout(tmp_path: Path) -
         assert dashboard.status_code == 200
         assert f'href="{_PAGE}"' not in dashboard.text
         assert 'href="/admin/password/"' in dashboard.text
+
+
+@pytest.mark.asyncio
+async def test_accounts_created_user_history_and_page_csrf(tmp_path: Path) -> None:
+    """Source account history from the API and refresh a missing page CSRF cookie."""
+    async with (
+        account_listener(tmp_path / "accounts-history.sqlite", {"willow": AdminRole.ADMIN}) as (
+            admin,
+            _,
+        ),
+        staff_client(admin, "willow") as client,
+    ):
+        client.cookies.delete("csrftoken")
+        page = await client.get(_PAGE)
+        assert page.status_code == 200 and client.cookies.get("csrftoken")
+        token = client.cookies["csrftoken"]
+        assert f'data-csrf="{token}"' in page.text
+        password = "separate alpine cabinet"
+        created = await client.post(
+            ACCOUNTS,
+            json={
+                "username": "cedar",
+                "email": "cedar@example.com",
+                "role": "viewer",
+                "password": password,
+            },
+            headers={"X-CSRF-Token": token},
+        )
+        assert created.status_code == 201 and created.json()["last_login_utc"] is None
+        async with staff_client(admin, "cedar", password=password):
+            payload = (await client.get(ACCOUNTS)).json()
+            cedar = next(row for row in payload if row["username"] == "cedar")
+            assert cedar["last_login_utc"].endswith("Z")

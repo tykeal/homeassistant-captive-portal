@@ -10,6 +10,9 @@
     {% endfor %}
     {% if request.state.staff_principal %}
     <a href="{{ rp }}/admin/password/" class="nav-link{% if active_nav == 'password' %} active{% endif %}">Change Password</a>
+    {% if request.state.staff_principal.role.value == 'admin' %}
+    <a href="{{ rp }}/admin/accounts/" class="nav-link{% if active_nav == 'accounts' %} active{% endif %}">Accounts</a>
+    {% endif %}
     {% endif %}
     <form action="{{ rp }}/admin/logout" method="POST" class="nav-inline-form">
         <button type="submit" class="btn-link">Logout</button>

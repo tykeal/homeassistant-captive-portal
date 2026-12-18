@@ -299,6 +299,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     # Register routes
     from captive_portal.api.routes import (
         admin_accounts,
+        admin_accounts_ui,
         admin_auth,
         admin_login_ui,
         admin_logout_ui,
@@ -321,6 +322,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     )
 
     app.include_router(admin_accounts.router)
+    app.include_router(admin_accounts_ui.router)
     app.include_router(admin_auth.router)
     app.include_router(admin_login_ui.router)
     app.include_router(admin_logout_ui.router)

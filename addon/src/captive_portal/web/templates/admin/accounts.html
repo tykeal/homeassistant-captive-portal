@@ -1,0 +1,76 @@
+{% set rp = request.scope.root_path %}
+{# SPDX-FileCopyrightText: 2026 Andrew Grimberg <tykeal@bardicgrove.org>
+   SPDX-License-Identifier: Apache-2.0 #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Accounts - Captive Portal Admin</title>
+    <link rel="stylesheet" href="{{ rp }}/static/themes/default/admin.css">
+    {% if allowed %}<script defer src="{{ rp }}/static/themes/default/admin-accounts.js"></script>{% endif %}
+</head>
+<body>
+    <header class="header">
+        <div class="container">
+            <h1>Captive Portal Admin</h1>
+            {% set active_nav = "accounts" %}
+            {% include "admin/account_nav.html" %}
+        </div>
+    </header>
+    <main class="container">
+        <h2>Accounts</h2>
+        {% if allowed %}
+        <section id="accounts-panel" data-api="{{ rp }}/api/admin/accounts" data-csrf="{{ csrf_token }}"
+                 data-actor="{{ account_actor }}" data-login="{{ rp }}/admin/login"
+                 data-dashboard="{{ rp }}/admin/dashboard/">
+            <p id="accounts-error" class="login-error" role="alert" hidden></p>
+            <h3>Create account</h3>
+            {% include "admin/password_policy.html" %}
+            <form id="accounts-create" method="post">
+                <fieldset id="accounts-create-fields" disabled>
+                    <div class="form-group">
+                        <label for="account-username">Username</label>
+                        <input id="account-username" name="username" autocomplete="username" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="account-email">Email</label>
+                        <input id="account-email" name="email" type="email" autocomplete="email" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="account-role">Role</label>
+                        <select id="account-role" name="role" required>
+                            <option value="" selected disabled>Choose a role</option>
+                            {% for role in account_roles %}<option value="{{ role.value }}">{{ role.value }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="account-password">Password</label>
+                        <input id="account-password" name="password" type="password" required
+                               autocomplete="new-password" aria-describedby="password-policy">
+                    </div>
+                    <button class="btn btn-primary" type="submit">Create account</button>
+                </fieldset>
+            </form>
+            <h3>Staff accounts</h3>
+            <p>Deactivating or removing an account ends its sessions. Reactivation does not restore them.</p>
+            <p id="accounts-status" role="status">Loading accounts…</p>
+            <table class="table">
+                <thead>
+                    <tr><th>Username</th><th>Email</th><th>Role</th><th>Status</th><th>Last sign-in</th><th>Actions</th></tr>
+                </thead>
+                <tbody id="accounts-rows"></tbody>
+            </table>
+            <noscript>Enable JavaScript to manage accounts.</noscript>
+        </section>
+        {% else %}
+        <p>Only active administrators can manage staff accounts.</p>
+        {% endif %}
+    </main>
+    <footer class="footer">
+        <div class="container">
+            <p>Captive Portal v{{ app_version }} | Powered by Home Assistant</p>
+        </div>
+    </footer>
+</body>
+</html>

@@ -32,13 +32,14 @@ class Element {
 const root = '/api/hassio_ingress/disposable';
 const api = root + '/api/admin/accounts';
 const ids = Object.fromEntries(
-    ['accounts-panel', 'accounts-create', 'accounts-rows', 'accounts-error']
+    ['accounts-panel', 'accounts-create', 'accounts-create-fields', 'accounts-rows', 'accounts-error', 'accounts-status']
         .map(id => [id, new Element()])
 );
 const panel = ids['accounts-panel'];
 panel.dataset = {api, login: root + '/admin/login', dashboard: root + '/admin/dashboard/', actor: 'self-id', csrf: 'test-token'};
 const form = ids['accounts-create'];
 form.elements = Object.fromEntries(['username', 'email', 'role', 'password'].map(key => [key, new Element()]));
+form.elements.role.options = ['viewer', 'operator', 'auditor', 'admin'].map(value => ({value, textContent: value}));
 const rows = ids['accounts-rows'];
 const location = {href: ''};
 let confirm = false;
@@ -66,11 +67,15 @@ async function fetch(url, init = {}) {
     return {ok: status >= 200 && status < 300, status, json: async () => method === 'GET' ? records : {}};
 }
 
-async function run() {
+function loadScript() {
     vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), {
         document: {getElementById: id => ids[id], createElement: tag => new Element(tag)},
         fetch, window: {confirm: () => confirm, location, addEventListener() {}},
     });
+}
+
+async function run() {
+    loadScript();
     await tick();
     assert.equal(requests[0].url, api);
     assert.ok(find(rows, el => el.textContent === '<em>synthetic</em>'));
@@ -105,6 +110,18 @@ async function run() {
     assert.equal(rows.children.length, 0);
     assert.ok(panel.hidden);
     assert.equal(location.href, panel.dataset.dashboard);
+
+    for (const [status, target] of [[401, panel.dataset.login], [403, panel.dataset.dashboard]]) {
+        panel.hidden = false;
+        loadScript();
+        await tick();
+        assert.ok(rows.children.length > 0);
+        nextStatus = status;
+        await button(rows.children[1], 'Reactivate').listeners.click();
+        assert.equal(rows.children.length, 0);
+        assert.ok(panel.hidden);
+        assert.equal(location.href, target);
+    }
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });
