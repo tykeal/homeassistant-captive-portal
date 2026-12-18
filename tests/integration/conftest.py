@@ -146,7 +146,7 @@ def app(db_engine: Engine) -> FastAPI:
     test_app.include_router(vouchers_ui.router)
     test_app.include_router(integrations_ui.router)
 
-    def get_test_session() -> Generator[Session, None, None]:
+    def get_test_session() -> Generator[Session]:
         """Yield test database session."""
         with Session(db_engine) as session:
             yield session

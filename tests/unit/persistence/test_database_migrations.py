@@ -134,7 +134,7 @@ def test_create_db_engine_sets_global_engine_for_sessions() -> None:
     engine = database.create_db_engine("sqlite://")
 
     try:
-        session_iter: Generator[Session, None, None] = database.get_session()
+        session_iter: Generator[Session] = database.get_session()
         session = next(session_iter)
         try:
             assert session.execute(text("SELECT 1")).scalar_one() == 1

@@ -26,7 +26,7 @@ def guest_app(guest_settings: AppSettings) -> FastAPI:
 
 
 @pytest.fixture
-def guest_client(guest_app: FastAPI) -> Generator[TestClient, None, None]:
+def guest_client(guest_app: FastAPI) -> Generator[TestClient]:
     """Create test client for the guest app.
 
     Uses context manager to trigger lifespan (DB initialization).

@@ -135,7 +135,7 @@ def _secret_matches_existing(ciphertext: str, plaintext: str, key_path: str) -> 
         return False
     try:
         return decrypt_credential(ciphertext, key_path=key_path) == plaintext
-    except (InvalidToken, ValueError, OSError):
+    except InvalidToken, ValueError, OSError:
         return False
 
 

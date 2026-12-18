@@ -94,9 +94,7 @@ class MetricsCollector:
         logger.debug(f"Metric gauge set: {key} = {value}")
 
     @contextmanager
-    def time_operation(
-        self, name: str, labels: dict[str, str] | None = None
-    ) -> Generator[None, None, None]:
+    def time_operation(self, name: str, labels: dict[str, str] | None = None) -> Generator[None]:
         """Context manager to time an operation and record histogram.
 
         Args:

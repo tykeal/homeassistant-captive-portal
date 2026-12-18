@@ -208,7 +208,7 @@ def _migrate_accessgrant_omada_params(engine: Engine | Connection) -> None:
                 )
 
 
-def get_session(request: Request = _NO_REQUEST) -> Generator[Session, None, None]:
+def get_session(request: Request = _NO_REQUEST) -> Generator[Session]:
     """FastAPI dependency for database sessions.
 
     Yields:

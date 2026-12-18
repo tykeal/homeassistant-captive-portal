@@ -169,7 +169,7 @@ class DashboardService:
         for actor_str in {log.actor for log in logs}:
             try:
                 uuid_actors[actor_str] = UUID(actor_str)
-            except (ValueError, AttributeError):
+            except ValueError, AttributeError:
                 pass
 
         admin_map: dict[str, str] = {}

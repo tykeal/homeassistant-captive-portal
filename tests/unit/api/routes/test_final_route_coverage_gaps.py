@@ -488,7 +488,7 @@ async def test_guest_portal_fallback_and_submission_branches(
 ) -> None:
     """Guest portal dependencies cover rollback, unavailable, and debug branches."""
 
-    def raises_runtime_error() -> Generator[Session, None, None]:
+    def raises_runtime_error() -> Generator[Session]:
         """Raise a non-initialization runtime error."""
         raise RuntimeError("unexpected database failure")
         yield  # pragma: no cover - keeps this function a generator

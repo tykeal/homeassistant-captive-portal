@@ -101,7 +101,7 @@ def booking_client(db_session: Session) -> TestClient:
     test_app = FastAPI()
     test_app.include_router(booking_authorize.router)
 
-    def get_test_session() -> Generator[Session, None, None]:
+    def get_test_session() -> Generator[Session]:
         """Yield the existing test session for booking route requests."""
         yield db_session
 
@@ -873,7 +873,7 @@ def test_direct_validation_helpers_cover_none_and_range() -> None:
 def test_guest_portal_optional_session_runtime_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """Guest portal optional session handles uninitialized database runtime errors."""
 
-    def raises_uninitialized() -> Generator[Session, None, None]:
+    def raises_uninitialized() -> Generator[Session]:
         """Raise an uninitialized database runtime error."""
         raise RuntimeError("database not initialized")
         yield  # pragma: no cover - keeps this function a generator

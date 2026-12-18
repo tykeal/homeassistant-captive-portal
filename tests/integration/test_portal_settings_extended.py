@@ -17,7 +17,7 @@ from captive_portal.models.portal_config import PortalConfig
 
 
 @pytest.fixture
-def admin_role_user(db_session: Session) -> Generator[AdminUser, None, None]:
+def admin_role_user(db_session: Session) -> Generator[AdminUser]:
     """Create an admin-role user for testing.
 
     Args:

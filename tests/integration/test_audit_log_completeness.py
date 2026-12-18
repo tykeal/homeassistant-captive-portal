@@ -114,7 +114,7 @@ async def test_account_mutations_have_attributable_safe_audit(
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_audit_log_admin_login(async_client: "AsyncClient") -> None:
+async def test_audit_log_admin_login(async_client: AsyncClient) -> None:
     """Verify admin login operations are audited."""
     # GIVEN: Admin user
     session = next(get_session())
@@ -159,7 +159,7 @@ async def test_audit_log_admin_login(async_client: "AsyncClient") -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_audit_log_voucher_creation(async_client: "AsyncClient") -> None:
+async def test_audit_log_voucher_creation(async_client: AsyncClient) -> None:
     """Verify voucher creation is audited."""
     # GIVEN: Authenticated admin
     session = next(get_session())
@@ -214,7 +214,7 @@ async def test_audit_log_voucher_creation(async_client: "AsyncClient") -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_audit_log_required_fields(async_client: "AsyncClient") -> None:
+async def test_audit_log_required_fields(async_client: AsyncClient) -> None:
     """Verify all audit log entries have required fields populated."""
     # GIVEN: Some audited operation
     session = next(get_session())

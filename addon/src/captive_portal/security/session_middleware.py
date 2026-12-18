@@ -125,7 +125,7 @@ async def apply_runtime_session_config(
 
 
 def _is_session_data_expired(
-    session: "SessionData",
+    session: SessionData,
     config: SessionConfig,
     now: datetime,
 ) -> bool:

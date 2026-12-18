@@ -46,7 +46,7 @@ class CredentialWorkers:
         """Offload work; call completion after it stops, or with None on failed admission."""
         try:
             await self._admit()
-        except (CredentialUnavailable, asyncio.CancelledError):
+        except CredentialUnavailable, asyncio.CancelledError:
             if on_complete is not None:
                 on_complete(None)
             raise

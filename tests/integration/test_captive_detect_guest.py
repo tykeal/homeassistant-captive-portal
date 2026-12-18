@@ -20,7 +20,7 @@ def guest_app() -> FastAPI:
 
 
 @pytest.fixture
-def guest_client(guest_app: FastAPI) -> Generator[TestClient, None, None]:
+def guest_client(guest_app: FastAPI) -> Generator[TestClient]:
     """Create test client for the guest app."""
     with TestClient(guest_app) as client:
         yield client
@@ -39,7 +39,7 @@ def guest_app_with_url() -> FastAPI:
 @pytest.fixture
 def guest_client_with_url(
     guest_app_with_url: FastAPI,
-) -> Generator[TestClient, None, None]:
+) -> Generator[TestClient]:
     """Create test client for the guest app with external URL."""
     with TestClient(guest_app_with_url) as client:
         yield client

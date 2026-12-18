@@ -39,7 +39,7 @@ def _docker_available() -> bool:
             check=False,
         )
         return result.returncode == 0
-    except (subprocess.TimeoutExpired, OSError):
+    except subprocess.TimeoutExpired, OSError:
         return False
 
 
@@ -110,7 +110,7 @@ class TestAddonContainerRun:
             pytest.skip("Docker build failed; skipping run tests")
 
     @pytest.fixture
-    def container(self) -> Generator[subprocess.Popen[bytes], None, None]:
+    def container(self) -> Generator[subprocess.Popen[bytes]]:
         """Start container on a free port and clean up after test."""
         host_port = _find_free_port()
         proc = subprocess.Popen(

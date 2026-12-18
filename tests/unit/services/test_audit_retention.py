@@ -17,7 +17,7 @@ from captive_portal.services.audit_cleanup_service import AuditCleanupService
 
 
 @pytest.fixture
-def db_session() -> Generator[Session, None, None]:
+def db_session() -> Generator[Session]:
     """Create in-memory database session for testing."""
     engine = create_engine(
         "sqlite:///:memory:",

@@ -60,7 +60,7 @@ async def _parse_purge_age(request: Request, root: str) -> int | RedirectRespons
 
     try:
         min_age_days = int(min_age_raw)  # type: ignore[arg-type]
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return _age_threshold_error(root)
 
     if min_age_days < 0:

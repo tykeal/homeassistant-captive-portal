@@ -17,7 +17,7 @@ from captive_portal.services.booking_code_validator import BookingCodeValidator
 
 
 @pytest.fixture()
-def test_db_session() -> Generator[Session, None, None]:
+def test_db_session() -> Generator[Session]:
     """Create an in-memory test database session."""
     engine = create_engine("sqlite:///:memory:")
     from captive_portal.models import (

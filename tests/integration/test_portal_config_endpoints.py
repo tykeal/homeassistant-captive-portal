@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_get_portal_config_default(async_client: "AsyncClient") -> None:
+async def test_get_portal_config_default(async_client: AsyncClient) -> None:
     """Verify GET /admin/portal-config returns default configuration."""
     # GIVEN: Authenticated admin
     session = next(get_session())
@@ -52,7 +52,7 @@ async def test_get_portal_config_default(async_client: "AsyncClient") -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_update_portal_config(async_client: "AsyncClient") -> None:
+async def test_update_portal_config(async_client: AsyncClient) -> None:
     """Verify PUT /admin/portal-config updates configuration."""
     # GIVEN: Authenticated admin
     session = next(get_session())
@@ -106,7 +106,7 @@ async def test_update_portal_config(async_client: "AsyncClient") -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_update_portal_config_partial(async_client: "AsyncClient") -> None:
+async def test_update_portal_config_partial(async_client: AsyncClient) -> None:
     """Verify partial updates to portal configuration."""
     # GIVEN: Authenticated admin
     session = next(get_session())
@@ -146,7 +146,7 @@ async def test_update_portal_config_partial(async_client: "AsyncClient") -> None
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_portal_config_requires_auth(async_client: "AsyncClient") -> None:
+async def test_portal_config_requires_auth(async_client: AsyncClient) -> None:
     """Verify portal config endpoints require authentication."""
     # WHEN: Accessing without auth
     client = async_client
@@ -163,7 +163,7 @@ async def test_portal_config_requires_auth(async_client: "AsyncClient") -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_portal_config_viewer_cannot_update(async_client: "AsyncClient") -> None:
+async def test_portal_config_viewer_cannot_update(async_client: AsyncClient) -> None:
     """Verify viewer role cannot update portal configuration."""
     # GIVEN: Authenticated viewer
     session = next(get_session())
@@ -197,7 +197,7 @@ async def test_portal_config_viewer_cannot_update(async_client: "AsyncClient") -
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_portal_config_operator_can_view_not_update(async_client: "AsyncClient") -> None:
+async def test_portal_config_operator_can_view_not_update(async_client: AsyncClient) -> None:
     """Verify operator role can view but not update portal configuration."""
     # GIVEN: Authenticated operator
     session = next(get_session())

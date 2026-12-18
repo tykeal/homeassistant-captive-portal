@@ -11,7 +11,7 @@ from sqlalchemy.engine import Connection, Engine
 
 
 @contextmanager
-def migration_connection(bind: Engine | Connection) -> Generator[Connection, None, None]:
+def migration_connection(bind: Engine | Connection) -> Generator[Connection]:
     """Use the schema upgrade transaction, or open one for a standalone migration."""
     if isinstance(bind, Connection):
         yield bind

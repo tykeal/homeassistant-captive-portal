@@ -18,7 +18,7 @@ from captive_portal.security.password_hashing import hash_password
 
 
 @pytest.fixture
-def admin_user(db_session: Session) -> Generator[Any, None, None]:
+def admin_user(db_session: Session) -> Generator[Any]:
     """Create a test admin user."""
     admin = AdminUser(
         username="testadmin",

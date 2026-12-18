@@ -141,7 +141,7 @@ async def _prepare_omada_selection(
                     verify_ssl=verify_ssl,
                 )
             logger.info("Auto-discovered Omada controller ID")
-        except (OmadaClientError, TimeoutError):
+        except OmadaClientError, TimeoutError:
             logger.error(
                 "Failed to auto-discover Omada controller ID; "
                 "set it explicitly or check connectivity"
@@ -186,7 +186,7 @@ def _decrypt_optional(
         return ""
     try:
         return decrypt_credential(ciphertext)
-    except (InvalidToken, ValueError, OSError):
+    except InvalidToken, ValueError, OSError:
         logger.error("Failed to decrypt %s", label)
         return None
 

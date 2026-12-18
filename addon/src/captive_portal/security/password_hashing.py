@@ -66,7 +66,7 @@ def verify_password(password: str, password_hash: str) -> bool:
     try:
         _ph.verify(password_hash, password)
         return True
-    except (VerifyMismatchError, VerificationError):
+    except VerifyMismatchError, VerificationError:
         return False
     except (InvalidHash, Exception) as e:
         raise ValueError(f"Invalid password hash format: {e}") from e

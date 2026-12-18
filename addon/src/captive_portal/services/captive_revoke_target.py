@@ -27,7 +27,7 @@ class CaptiveRevokeTarget(BaseModel):
     ssid_name: str | None = None
     radio_id: str | None = None
 
-    def with_credentials(self, config: OmadaConfig) -> "CaptiveRevokeTarget":
+    def with_credentials(self, config: OmadaConfig) -> CaptiveRevokeTarget:
         """Copy the exact saved revision's credentials, without decrypting them."""
         if self.backend == "openapi":
             login, secret = config.client_id, config.encrypted_client_secret

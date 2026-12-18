@@ -58,7 +58,7 @@ def secure_client(db_engine: Engine) -> TestClient:
     test_app.include_router(admin_auth.router)
     test_app.include_router(grants_ui.router)
 
-    def get_test_session() -> Generator[Any, None, None]:
+    def get_test_session() -> Generator[Any]:
         """Return a fake admin session for testing."""
         with SqlSession(db_engine) as session:
             yield session
@@ -68,7 +68,7 @@ def secure_client(db_engine: Engine) -> TestClient:
 
 
 @pytest.fixture
-def admin_user(db_session: Session) -> Generator[Any, None, None]:
+def admin_user(db_session: Session) -> Generator[Any]:
     """Create a test admin user."""
     admin = AdminUser(
         username="testadmin",

@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 @pytest.mark.asyncio
 @pytest.mark.performance
 async def test_voucher_redemption_latency_l1_50_concurrent(
-    async_client: "AsyncClient",
+    async_client: AsyncClient,
 ) -> None:
     """
     Benchmark voucher redemption latency at L1 load (50 concurrent).
@@ -99,7 +99,7 @@ async def test_voucher_redemption_latency_l1_50_concurrent(
 @pytest.mark.asyncio
 @pytest.mark.performance
 async def test_voucher_redemption_latency_l2_200_concurrent(
-    async_client: "AsyncClient",
+    async_client: AsyncClient,
 ) -> None:
     """
     Benchmark voucher redemption latency at L2 load (200 concurrent).
@@ -174,7 +174,7 @@ async def test_voucher_redemption_latency_l2_200_concurrent(
 
 @pytest.mark.asyncio
 @pytest.mark.performance
-async def test_admin_login_latency_p95(async_client: "AsyncClient") -> None:
+async def test_admin_login_latency_p95(async_client: AsyncClient) -> None:
     """
     Benchmark admin login API latency.
 

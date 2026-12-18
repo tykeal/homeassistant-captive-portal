@@ -32,7 +32,7 @@ class TestRelativeRedirectFallback:
     """Test redirect fallback when guest_external_url is empty (default)."""
 
     @pytest.fixture
-    def guest_client_empty(self) -> Generator[TestClient, None, None]:
+    def guest_client_empty(self) -> Generator[TestClient]:
         """Guest client with no external URL configured."""
         app = create_guest_app(settings=AppSettings(db_path=":memory:"))
         with TestClient(app) as client:
@@ -50,7 +50,7 @@ class TestIngressNotAffectedByExternalUrl:
     """Test that ingress app detection is unaffected by guest_external_url."""
 
     @pytest.fixture
-    def ingress_client(self) -> Generator[TestClient, None, None]:
+    def ingress_client(self) -> Generator[TestClient]:
         """Create ingress client — create_app does NOT store guest_external_url."""
         app = create_app(
             settings=AppSettings(db_path=":memory:"),

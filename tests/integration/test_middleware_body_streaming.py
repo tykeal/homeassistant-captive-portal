@@ -30,7 +30,7 @@ from .conftest import extract_csrf_token
 
 
 @pytest.fixture
-def guest_client_debug() -> Generator[TestClient, None, None]:
+def guest_client_debug() -> Generator[TestClient]:
     """Create a guest-app TestClient with debug logging enabled.
 
     Both middleware layers are active, reproducing the conditions
