@@ -12,9 +12,11 @@ from __future__ import annotations
 from collections.abc import Generator
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from starlette.exceptions import HTTPException
 
+from captive_portal import guest_errors
 from captive_portal.config.settings import AppSettings
 from captive_portal.guest_app import create_guest_app
 
@@ -22,9 +24,17 @@ from captive_portal.guest_app import create_guest_app
 @pytest.fixture
 def guest_app() -> FastAPI:
     """Create guest app for error handler testing."""
-    return create_guest_app(
-        settings=AppSettings(db_path=":memory:"),
-    )
+    app = create_guest_app(settings=AppSettings(db_path=":memory:"))
+
+    @app.get("/test-forbidden")
+    async def forbidden(request: Request, suppress_retry: bool = False) -> None:
+        """Raise an HTML error with an explicitly optional retry action."""
+        request.state.retry_query = "site=fixture-site"
+        if suppress_retry:
+            request.state.suppress_guest_retry = True
+        raise HTTPException(status_code=403, detail="<restricted>")
+
+    return app
 
 
 @pytest.fixture
@@ -73,3 +83,63 @@ class TestGuestHTTPExceptionHandler:
         content = response.content.decode()
         assert "history.back()" not in content
         assert "Go Back" not in content
+
+    def test_retry_suppression_is_request_local(self, guest_client: TestClient) -> None:
+        """Only the flagged page omits all retry data, including the default link."""
+        response = guest_client.get("/test-forbidden?suppress_retry=true")
+        assert response.status_code == 403
+        assert response.headers["content-type"].startswith("text/html")
+        assert "<h1>Access is not available at this time.</h1>" in response.text
+        assert "linear-gradient" in response.text
+        assert "&lt;restricted&gt;" in response.text
+        assert "retry_url" not in response.context
+        assert '<div class="actions">' not in response.text
+        assert 'href="/guest/authorize' not in response.text
+        assert "Try Again" not in response.text
+        assert "fixture-site" not in response.text
+
+        unrelated = guest_client.get("/test-forbidden")
+        assert unrelated.status_code == 403
+        assert 'href="/guest/authorize?site=fixture-site"' in unrelated.text
+        assert "Try Again" in unrelated.text
+
+    def test_validation_error_uses_template_default_link(self, guest_client: TestClient) -> None:
+        """Unflagged validation errors still get the template's default action."""
+        response = guest_client.get("/test-forbidden?suppress_retry=invalid")
+        assert response.status_code == 422
+        assert "retry_url" not in response.context
+        assert 'href="/guest/authorize"' in response.text
+
+
+@pytest.mark.parametrize(
+    ("reason", "detail"),
+    [
+        (
+            "vlan_mismatch",
+            (
+                "Wi-Fi access isn't available from this connection. "
+                "Connect to the Wi-Fi network your host provided, then try again."
+            ),
+        ),
+        (
+            "missing_vid",
+            (
+                "Close this page and reopen the portal from your device's Wi-Fi sign-in prompt, "
+                "not from a bookmark. If the prompt doesn't appear, ask your host for help."
+            ),
+        ),
+        (
+            "unexpected_fixture_reason",
+            "Wi-Fi access couldn't be completed. Ask your host for help.",
+        ),
+        (None, "Wi-Fi access couldn't be completed. Ask your host for help."),
+    ],
+)
+def test_network_denial_selects_fixed_detail(reason: str | None, detail: str) -> None:
+    """Map only approved reasons to fixed detail and suppress retry."""
+    request = Request({"type": "http"})
+    error = guest_errors.network_denial_error(request, reason)
+    assert error.status_code == 403
+    assert error.detail == detail
+    assert error.headers is None
+    assert request.state.suppress_guest_retry is True

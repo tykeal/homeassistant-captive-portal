@@ -47,7 +47,6 @@ class TestVlanBookingAuthorizationMismatch:
 
     def test_error_message_does_not_expose_vlan(self) -> None:
         """Error message is vague - does not reveal VLAN IDs."""
-        # The route handler returns "This code is not valid for your network."
         # Verify the service result reason is machine-readable, not user-facing
         svc = VlanValidationService()
         integration = HAIntegrationConfig(
