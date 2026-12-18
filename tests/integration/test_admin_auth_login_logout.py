@@ -3,14 +3,100 @@
 
 """Integration tests for admin authentication login/logout flow."""
 
+import json
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from httpx import ASGITransport, AsyncClient
+from sqlmodel import Session, select
 
 from captive_portal.models.admin_user import AdminUser
+from captive_portal.models.audit_log import AuditLog
+from captive_portal.security import password_hashing
 from captive_portal.security.password_hashing import hash_password
+from captive_portal.services import admin_account_service
+from tests.integration.omada_reload_harness import listeners
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("root", ["", "/api/hassio_ingress/disposable"])
+async def test_login_envelope_and_safe_audit(root: str, tmp_path: Path) -> None:
+    """Enforce the complete JSON limit before parsing and redact failed usernames."""
+    async with listeners(tmp_path / "credential-envelope.sqlite") as (admin, _):
+        body = json.dumps({"username": "synthetic-unknown-sentinel", "password": "discard me"})
+        padded = body.encode() + b" " * (1_048_576 - len(body))
+
+        async def oversized() -> AsyncIterator[bytes]:
+            """Produce a chunked body one byte over the inclusive limit."""
+            yield padded[:524_288]
+            yield padded[524_288:]
+            yield b" "
+
+        async with AsyncClient(
+            transport=ASGITransport(app=admin.app, root_path=root), base_url="https://testserver"
+        ) as client:
+            path = f"{root}/api/admin/auth/login"
+            headers = {"Content-Type": "application/json"}
+            declared = await client.post(path, headers={**headers, "Content-Length": "1048577"})
+            streamed = await client.post(path, headers=headers, content=oversized())
+            admitted = await client.post(path, headers=headers, content=padded)
+            malformed = await client.post(path, headers=headers, content=b'{"password": "sentinel')
+        assert declared.status_code == streamed.status_code == 413
+        assert admitted.status_code == 401
+        assert malformed.status_code == 422
+        for result in (declared, streamed, admitted, malformed):
+            assert result.headers["cache-control"] == "no-store"
+            assert "sentinel" not in result.text
+        with Session(admin.app.state.db_engine) as db:
+            audits = db.exec(select(AuditLog).where(AuditLog.action == "admin.login")).all()
+            assert len(audits) == 4
+            assert all(row.actor == "unknown" and row.target_id is None for row in audits)
+
+
+@pytest.mark.asyncio
+async def test_login_admission_uses_one_verification_per_admitted_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compare equivalent work for expired authority, unknown users, and wrong passwords."""
+    async with listeners(tmp_path / "attempts.sqlite") as (admin, _):
+        stored = hash_password("synthetic original")
+        with Session(admin.app.state.db_engine) as db:
+            for username, active in (("current", True), ("inactive", False)):
+                db.add(
+                    AdminUser(
+                        username=username,
+                        email=f"{username}@example.test",
+                        password_hash=stored,
+                        active=active,
+                    )
+                )
+            db.commit()
+        calls: list[bool] = []
+        real_verify = password_hashing.verify_password
+
+        def verify(password: str, phc: str) -> bool:
+            """Record only whether this call used a stored or equivalent dummy PHC."""
+            calls.append(phc == stored)
+            return real_verify(password, phc)
+
+        monkeypatch.setattr(password_hashing, "verify_password", verify)
+        details = set()
+        for username in ("current", "inactive", "unknown", *(["current"] * 4)):
+            reply = await admin.client.post(
+                "/api/admin/auth/login", json={"username": username, "password": "no match"}
+            )
+            assert reply.status_code == 401 and not reply.cookies
+            details.add(reply.json()["detail"])
+        denied = await admin.client.post(
+            "/api/admin/auth/login", json={"username": "current", "password": "synthetic original"}
+        )
+        assert denied.status_code == 429 and 1 <= int(denied.headers["Retry-After"]) <= 60
+        assert calls == [True, False, False, True, True, True, True]
+        assert len(details) == 1
 
 
 @pytest.fixture
@@ -31,6 +117,54 @@ def admin_user(db_session: Session) -> Any:
 
 class TestAdminAuthLoginLogout:
     """Test admin authentication login and logout flows."""
+
+    def test_only_successful_sign_in_records_history(
+        self,
+        client: TestClient,
+        admin_user: Any,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Legacy credentials still work and failed attempts leave login history alone."""
+        endpoint = "/api/admin/auth/login"
+        now = datetime.now(UTC)
+        monkeypatch.setattr(admin_account_service, "utc_now", lambda: now)
+        assert (
+            client.post(
+                endpoint, json={"username": "testadmin", "password": "incorrect"}
+            ).status_code
+            == 401
+        )
+        db_session.refresh(admin_user)
+        assert admin_user.last_login_utc is None
+        assert (
+            client.post(
+                endpoint, json={"username": "testadmin", "password": "SecureP@ss123"}
+            ).status_code
+            == 200
+        )
+        db_session.refresh(admin_user)
+        first = admin_user.last_login_utc
+        assert first is not None
+        now += timedelta(minutes=1)
+        assert (
+            client.post(
+                endpoint, json={"username": "testadmin", "password": "SecureP@ss123"}
+            ).status_code
+            == 200
+        )
+        db_session.refresh(admin_user)
+        later = admin_user.last_login_utc
+        assert later > first
+        now -= timedelta(minutes=2)
+        assert (
+            client.post(
+                endpoint, json={"username": "testadmin", "password": "SecureP@ss123"}
+            ).status_code
+            == 200
+        )
+        db_session.refresh(admin_user)
+        assert admin_user.last_login_utc == later
 
     def test_login_success_returns_session_cookie(
         self, client: TestClient, admin_user: Any

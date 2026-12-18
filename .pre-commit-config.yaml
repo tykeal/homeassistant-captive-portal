@@ -27,6 +27,11 @@ repos:
     rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
     hooks:
       - id: check-added-large-files
+        exclude: '^addon/src/captive_portal/security/data/pwned-passwords-top-100k\.bin$'
+      - id: check-added-large-files
+        name: check pinned password corpus size
+        files: '^addon/src/captive_portal/security/data/pwned-passwords-top-100k\.bin$'
+        args: ['--maxkb=1954']
       - id: check-ast
       - id: check-json
       - id: check-merge-conflict

@@ -5,9 +5,9 @@
 from typing import Any, cast
 from uuid import UUID
 
-from sqlmodel import select
+from sqlmodel import col, select
 
-from captive_portal.models.admin_user import AdminUser
+from captive_portal.models.admin_user import AdminRole, AdminUser
 from captive_portal.models.audit_log import AuditLog
 from captive_portal.models.ha_integration_config import HAIntegrationConfig
 from captive_portal.persistence.repository_base import BaseRepository
@@ -44,9 +44,29 @@ class AdminUserRepository(BaseRepository[AdminUser]):
         result: AdminUser | None = self.session.exec(statement).first()
         return result
 
+    def email_in_use(self, email: str, *, excluding: UUID | None = None) -> bool:
+        """Check exact stored email, optionally excluding the edited account."""
+        query = select(AdminUser.id).where(col(AdminUser.email) == email)
+        if excluding is not None:
+            query = query.where(col(AdminUser.id) != excluding)
+        return self.session.exec(query.limit(1)).first() is not None
+
+    def has_other_active_admin(self, account_id: UUID) -> bool:
+        """Check whether at least one other account is an active administrator."""
+        query = select(AdminUser.id).where(
+            col(AdminUser.id) != account_id,
+            col(AdminUser.role) == AdminRole.ADMIN,
+            col(AdminUser.active).is_(True),
+        )
+        return self.session.exec(query.limit(1)).first() is not None
+
 
 class AuditLogRepository(BaseRepository[AuditLog]):
     """Repository for AuditLog entities (append-only)."""
+
+    def append(self, entry: AuditLog) -> None:
+        """Stage a row for the existing transaction without committing."""
+        self.session.add(entry)
 
     def get_model_class(self) -> type[AuditLog]:
         """Return AuditLog model class."""

@@ -4,13 +4,121 @@
 
 """Integration tests for initial admin bootstrap on first run."""
 
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 from sqlmodel import Session, select
 
-from captive_portal.models.admin_user import AdminUser
+from captive_portal.models.admin_user import AdminRole, AdminUser
+from captive_portal.models.audit_log import AuditLog
+from captive_portal.security import password_hashing
+from tests.integration.admin_account_harness import account_listener
+from tests.integration.omada_reload_harness import listeners
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("root", ["", "/api/hassio_ingress/disposable"])
+async def test_bootstrap_bounds_before_parsing(
+    tmp_path: Path, root: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject streams and declarations above 1 MiB, and admit exactly that size."""
+    data = {
+        "username": "willow",
+        "email": "willow@example.com",
+        "password": "suede mountain cabinet",
+    }
+    body = json.dumps(data).encode().ljust(1_048_576)
+    real_hash = password_hashing.hash_password
+    hashes = 0
+
+    def hash_candidate(value: str) -> str:
+        """Count work without retaining candidate credentials."""
+        nonlocal hashes
+        hashes += 1
+        return real_hash(value)
+
+    async def oversized() -> AsyncIterator[bytes]:
+        """Stream a request one byte larger than the maximum."""
+        yield body
+        yield b" "
+
+    monkeypatch.setattr(password_hashing, "hash_password", hash_candidate)
+    async with (
+        listeners(tmp_path / "bootstrap-envelope.sqlite") as (admin, _),
+        AsyncClient(
+            transport=ASGITransport(app=admin.app, root_path=root), base_url="https://testserver"
+        ) as client,
+    ):
+        url = f"{root}/api/admin/auth/bootstrap"
+        headers = {"Content-Type": "application/json"}
+        declared = await client.post(url, headers={**headers, "Content-Length": "1048577"})
+        streamed = await client.post(url, headers=headers, content=oversized())
+        assert declared.status_code == streamed.status_code == 413 and hashes == 0
+        exact = await client.post(url, headers=headers, content=body)
+        assert exact.status_code == 201 and hashes == 1
+        assert all(
+            reply.headers["Cache-Control"] == "no-store" for reply in (declared, streamed, exact)
+        )
+
+
+@pytest.mark.asyncio
+async def test_inactive_accounts_still_prevent_setup(tmp_path: Path) -> None:
+    """Do not reopen setup in a legacy installation without an active administrator."""
+    async with account_listener(
+        tmp_path / "inactive-setup.sqlite", {"willow": AdminRole.ADMIN}
+    ) as (admin, ids):
+        with Session(admin.app.state.db_engine) as db:
+            user = db.get(AdminUser, ids["willow"])
+            assert user is not None
+            user.active = False
+            db.commit()
+        reply = await admin.client.post(
+            "/api/admin/auth/bootstrap",
+            json={
+                "username": "cedar",
+                "email": "cedar@example.com",
+                "password": "suede mountain cabinet",
+            },
+        )
+        assert reply.status_code == 409 and not reply.cookies
+        with Session(admin.app.state.db_engine) as db:
+            stored = db.exec(select(AdminUser)).one()
+            assert stored.id == ids["willow"] and not stored.active
+
+
+@pytest.mark.asyncio
+async def test_competing_bootstrap_requests_publish_one_active_account(tmp_path: Path) -> None:
+    """Two simultaneous setup requests cannot both become the first administrator."""
+    async with listeners(tmp_path / "bootstrap.sqlite") as (admin, _):
+        replies = await asyncio.gather(
+            *(
+                admin.client.post(
+                    "/api/admin/auth/bootstrap",
+                    json={
+                        "username": f"synthetic-{index}",
+                        "email": f"staff-{index}@example.com",
+                        "password": "suede mountain cabinet",
+                    },
+                )
+                for index in range(2)
+            )
+        )
+        assert sorted(reply.status_code for reply in replies) == [201, 409]
+        with Session(admin.app.state.db_engine) as db:
+            accounts = db.exec(select(AdminUser)).all()
+            events = db.exec(select(AuditLog).where(AuditLog.action == "admin.bootstrap")).all()
+            assert len(accounts) == 1 and accounts[0].active
+            assert {event.outcome for event in events} == {"success", "denied"}
+            success = next(event for event in events if event.outcome == "success")
+            assert (
+                success.target_id == str(accounts[0].id) and success.actor == accounts[0].username
+            )
 
 
 class TestInitialAdminBootstrap:
@@ -60,11 +168,10 @@ class TestInitialAdminBootstrap:
         assert response.status_code == 409  # Conflict
         assert "already exists" in response.json().get("detail", "").lower()
 
-    @pytest.mark.skip(reason="Password validation not yet implemented - Phase 4")
     def test_bootstrap_requires_strong_password(
         self, client: TestClient, empty_admin_table: Any
     ) -> None:
-        """Bootstrap should require strong password."""
+        """An invalid password does not prevent retry with a valid passphrase."""
         # Weak password
         response = client.post(
             "/api/admin/auth/bootstrap",
@@ -76,6 +183,15 @@ class TestInitialAdminBootstrap:
         )
 
         assert response.status_code == 422
+        retry = client.post(
+            "/api/admin/auth/bootstrap",
+            json={
+                "username": "admin",
+                "password": "suede mountain cabinet",
+                "email": "admin@example.com",
+            },
+        )
+        assert retry.status_code == 201
 
     def test_bootstrap_requires_valid_email(
         self, client: TestClient, empty_admin_table: Any

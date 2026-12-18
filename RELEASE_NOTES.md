@@ -5,6 +5,23 @@ SPDX-License-Identifier: Apache-2.0
 
 # Release Notes - v0.1.0 (MVP)
 
+## Upcoming: Staff account management
+
+- Active administrators can create staff accounts with an explicit role,
+  edit email and role, deactivate or reactivate accounts, and remove
+  other accounts. The last active administrator cannot be removed,
+  deactivated, or demoted. API clients must supply `role` for creation;
+  account PATCH accepts only `email`, `role`, and boolean `active`.
+- Active staff can change their own password. Password changes,
+  deactivation, and removal revoke all affected sessions; role changes
+  take effect immediately without ending an otherwise active session.
+- Bootstrap, account creation and rotation share a policy for new
+  passwords. Existing passwords are verified exactly and do not have
+  to be reset on upgrade. Credential JSON now has a 1 MiB limit.
+  Back up before upgrading and verify administrator access afterward.
+  See [legacy credential and recovery guidance](docs/quickstart.md#upgrading-existing-staff-accounts)
+  before upgrading if you use unusually large credentials.
+
 **Release Date**: 2025-03-24
 **Status**: Initial MVP Release
 **Type**: Major Feature Release

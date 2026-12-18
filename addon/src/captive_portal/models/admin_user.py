@@ -31,6 +31,7 @@ class AdminUser(SQLModel, table=True):
         last_login_utc: Last successful login timestamp (UTC, nullable)
         active: Account active flag
         version: Optimistic locking version counter
+        session_generation: Persistent generation for live-session eligibility
     """
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
@@ -42,6 +43,7 @@ class AdminUser(SQLModel, table=True):
     last_login_utc: datetime | None = Field(default=None)
     active: bool = Field(default=True)
     version: int = Field(default=1, sa_column_kwargs={"server_default": "1"})
+    session_generation: int = Field(default=1, sa_column_kwargs={"server_default": "1"})
 
 
 # Alias for API response models to distinguish from database models

@@ -10,8 +10,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.engine import Engine
-from sqlmodel import Session, select
+from sqlalchemy import bindparam, inspect, select
+from sqlalchemy.engine import Engine, Row
+from sqlmodel import Session
 
 from captive_portal.controllers.tp_omada.adapter_protocol import OmadaControllerAdapter
 from captive_portal.controllers.tp_omada.base_client import (
@@ -34,6 +35,23 @@ from captive_portal.services.grant_service import (
 _logger = logging.getLogger("captive_portal.grants")
 
 router = APIRouter(prefix="/api/grants", tags=["grants"])
+
+_GRANT_COLUMNS = inspect(AccessGrant).local_table.c
+_GRANT_LIST_QUERY = (
+    select(
+        _GRANT_COLUMNS.id,
+        _GRANT_COLUMNS.voucher_code,
+        _GRANT_COLUMNS.booking_ref,
+        _GRANT_COLUMNS.mac,
+        _GRANT_COLUMNS.start_utc,
+        _GRANT_COLUMNS.end_utc,
+        _GRANT_COLUMNS.status,
+        _GRANT_COLUMNS.created_utc,
+        _GRANT_COLUMNS.reservation_deadline_utc,
+    )
+    .order_by(_GRANT_COLUMNS.created_utc.desc())
+    .limit(bindparam("row_limit"))
+)
 
 
 @dataclass
@@ -133,7 +151,7 @@ class RevokeGrantResponse(GrantListResponse):
     controller_error: str | None = None
 
 
-def _grant_view(grant: AccessGrant, now: datetime) -> GrantListResponse:
+def _grant_view(grant: AccessGrant | Row[*tuple[Any, ...]], now: datetime) -> GrantListResponse:
     """Derive a display status without writing it into the grant's lifecycle state."""
     result = GrantListResponse.model_validate(grant)
     if grant.reservation_deadline_utc is not None or grant.status in (
@@ -172,14 +190,11 @@ async def list_grants(
     """
     limit = min(limit, 1000)
 
-    from sqlmodel import desc
-
-    statement: Any = select(AccessGrant).order_by(desc(AccessGrant.created_utc)).limit(limit)
-
     # Don't filter in SQL if we need to compute status
     # We'll filter after computing current status
     current_time = datetime.now(UTC)
-    grants = [_grant_view(grant, current_time) for grant in session.exec(statement).all()]
+    rows = session.connection().execute(_GRANT_LIST_QUERY, {"row_limit": limit})
+    grants = [_grant_view(grant, current_time) for grant in rows]
 
     # Filter by status if requested
     if status_filter:

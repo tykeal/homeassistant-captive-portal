@@ -27,6 +27,7 @@ from captive_portal.models.omada_expiry_settings import OmadaExpirySettings
 from captive_portal.models.rental_control_event import RentalControlEvent
 from captive_portal.models.voucher import Voucher
 from captive_portal.persistence.schema_migrations import (
+    migrate_admin_account_fields,
     migrate_omada_openapi_fields,
     migrate_omada_reload_fields,
     migration_connection,
@@ -124,6 +125,7 @@ def init_db(engine: Engine, drop_existing: bool = False) -> None:
         _migrate_portal_config_session_fields(conn)
         migrate_omada_openapi_fields(conn)
         migrate_omada_reload_fields(conn)
+        migrate_admin_account_fields(conn)
 
 
 def _migrate_voucher_activated_utc(engine: Engine | Connection) -> None:

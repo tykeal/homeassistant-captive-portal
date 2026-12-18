@@ -54,6 +54,7 @@ SPDX-License-Identifier: Apache-2.0
                 <!-- Setup form (first-run only) -->
                 <form id="setup-form" method="POST" class="hidden">
                     <p class="setup-hint">No admin account exists yet. Create one to get started.</p>
+                    {% include "admin/password_policy.html" %}
                     <div class="form-group">
                         <label for="setup-username">Username</label>
                         <input
@@ -82,6 +83,7 @@ SPDX-License-Identifier: Apache-2.0
                             name="password"
                             required
                             autocomplete="new-password"
+                            aria-describedby="password-policy"
                         >
                     </div>
                     <div class="form-group">

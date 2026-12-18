@@ -74,6 +74,7 @@ def app(db_engine: Engine) -> FastAPI:
         SessionMiddleware,
         SessionStore,
     )
+    from captive_portal.services.admin_account_service import AccountSecurity
 
     test_app = FastAPI(title="Captive Portal Guest Access (Test)")
 
@@ -82,6 +83,8 @@ def app(db_engine: Engine) -> FastAPI:
     session_store = SessionStore()
     test_app.state.session_config = session_config
     test_app.state.session_store = session_store
+    test_app.state.account_security = AccountSecurity()
+    test_app.state.db_engine = db_engine
 
     # Provide a default mock HAClient so discovery-dependent routes work
     from unittest.mock import AsyncMock, MagicMock
@@ -94,7 +97,9 @@ def app(db_engine: Engine) -> FastAPI:
     test_app.state.ha_client = mock_ha
 
     # Add session middleware
-    test_app.add_middleware(SessionMiddleware, config=session_config, store=session_store)
+    test_app.add_middleware(
+        SessionMiddleware, config=session_config, store=session_store, resolve_current_account=True
+    )
 
     # Register routes
     from captive_portal.api.routes import (

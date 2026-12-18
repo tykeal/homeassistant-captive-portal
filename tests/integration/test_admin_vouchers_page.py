@@ -21,6 +21,7 @@ from sqlmodel import Session
 from captive_portal.models.admin_user import AdminUser
 from captive_portal.models.voucher import Voucher, VoucherStatus
 from captive_portal.security.password_hashing import hash_password
+from captive_portal.services.admin_account_service import AccountSecurity
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -46,6 +47,8 @@ def secure_client(db_engine: Engine) -> TestClient:
     from captive_portal.web.middleware.security_headers import SecurityHeadersMiddleware
 
     test_app = FastAPI()
+    test_app.state.db_engine = db_engine
+    test_app.state.account_security = AccountSecurity()
     session_config = SessionConfig(cookie_secure=False)
     session_store = SessionStore()
     test_app.state.session_config = session_config

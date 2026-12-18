@@ -37,3 +37,8 @@ SPDX-FileCopyrightText = "2026 Andrew Grimberg <tykeal@bardicgrove.org>"
 path = [".aislop/*.json", ".aislop/install_id"]
 SPDX-License-Identifier = "Apache-2.0"
 SPDX-FileCopyrightText = "2026 Andrew Grimberg <tykeal@bardicgrove.org>"
+
+[[annotations]]
+path = ["addon/src/captive_portal/security/data/pwned-passwords-top-100k.bin"]
+SPDX-License-Identifier = "LicenseRef-HIBP-Pwned-Passwords"
+SPDX-FileCopyrightText = "2021 Have I Been Pwned"

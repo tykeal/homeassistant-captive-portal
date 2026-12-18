@@ -87,12 +87,18 @@ def app(db_engine: Engine) -> FastAPI:
     Overrides the root conftest app fixture to gracefully skip routes
     whose dependencies are not available on this branch.
     """
+    from captive_portal.services.admin_account_service import AccountSecurity
+
     test_app = FastAPI(title="Captive Portal (Integration Test)")
     session_config = SessionConfig(cookie_secure=False)
     session_store = SessionStore()
     test_app.state.session_config = session_config
     test_app.state.session_store = session_store
-    test_app.add_middleware(SessionMiddleware, config=session_config, store=session_store)
+    test_app.state.account_security = AccountSecurity()
+    test_app.state.db_engine = db_engine
+    test_app.add_middleware(
+        SessionMiddleware, config=session_config, store=session_store, resolve_current_account=True
+    )
 
     # Provide a default mock HAClient so discovery-dependent routes work
     from unittest.mock import AsyncMock, MagicMock

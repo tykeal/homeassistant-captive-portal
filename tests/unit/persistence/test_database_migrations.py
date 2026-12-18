@@ -11,13 +11,83 @@ from typing import Any
 import pytest
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
-from sqlmodel import Session, create_engine
+from sqlmodel import Session, SQLModel, create_engine
 
 from captive_portal.models.omada_config import OmadaConfig
 from captive_portal.models.portal_config import PortalConfig
 from captive_portal.persistence import database
 from captive_portal.persistence.omada_reload_repository import save_settings
 from captive_portal.persistence.schema_migrations import migrate_omada_openapi_fields
+
+
+def test_admin_upgrade_preserves_accounts_and_sanitizes_legacy_login(tmp_path: Path) -> None:
+    """Repeated startup only adds the generation and redacts legacy login records."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy-accounts.sqlite'}")
+    accounts = [
+        ("1" * 32, "operator", "shared@example.test", "OPERATOR", "legacy-one", 1, 7, None),
+        (
+            "2" * 32,
+            "admin",
+            "shared@example.test",
+            "ADMIN",
+            "legacy-two",
+            0,
+            3,
+            "2025-01-01 02:10:30",
+        ),
+    ]
+    events = [
+        ("a" * 32, "unverified sentinel", "admin.login", "session", None, "failure"),
+        ("b" * 32, "operator", "admin.login", "session", None, "failure"),
+        ("c" * 32, "operator", "admin.login", "session", "synthetic-token", "success"),
+        ("d" * 32, "operator", "other.action", "session", "unrelated-target", "success"),
+    ]
+    with engine.begin() as conn:
+        SQLModel.metadata.tables["audit_log"].create(conn)
+        conn.exec_driver_sql(
+            "CREATE TABLE adminuser (id CHAR(32) PRIMARY KEY, username VARCHAR(64) UNIQUE, "
+            "email VARCHAR(255), role VARCHAR(8), password_hash VARCHAR(255), "
+            "active BOOLEAN, version INTEGER, last_login_utc DATETIME, "
+            "created_utc DATETIME NOT NULL)"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO adminuser VALUES (?, ?, ?, ?, ?, ?, ?, ?, '2024-01-01 00:00:00')",
+            accounts,
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO audit_log "
+            "(id, actor, action, target_type, target_id, outcome, timestamp_utc) "
+            "VALUES (?, ?, ?, ?, ?, ?, '2025-01-02 01:02:03')",
+            events,
+        )
+
+    try:
+        for _ in range(2):
+            database.init_db(engine)
+            assert "session_generation" in _columns(engine, "adminuser")
+            with engine.connect() as conn:
+                assert conn.exec_driver_sql(
+                    "SELECT id, username, email, role, password_hash, active, version, "
+                    "last_login_utc, created_utc, session_generation FROM adminuser ORDER BY id"
+                ).all() == [(*row, "2024-01-01 00:00:00", 1) for row in accounts]
+                assert conn.exec_driver_sql(
+                    "SELECT actor, action, target_type, target_id, outcome, timestamp_utc "
+                    "FROM audit_log ORDER BY id"
+                ).all() == [
+                    ("unknown", "admin.login", "session", None, "failure", "2025-01-02 01:02:03"),
+                    ("unknown", "admin.login", "session", None, "failure", "2025-01-02 01:02:03"),
+                    ("operator", "admin.login", "session", None, "success", "2025-01-02 01:02:03"),
+                    (
+                        "operator",
+                        "other.action",
+                        "session",
+                        "unrelated-target",
+                        "success",
+                        "2025-01-02 01:02:03",
+                    ),
+                ]
+    finally:
+        engine.dispose()
 
 
 def _engine() -> Engine:

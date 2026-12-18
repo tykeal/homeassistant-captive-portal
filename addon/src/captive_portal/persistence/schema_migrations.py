@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Andrew Grimberg <tykeal@bardicgrove.org>
 # SPDX-License-Identifier: Apache-2.0
-"""SQLite migration connection management and Omada schema upgrades."""
+"""SQLite migration connection management and schema upgrades."""
 
 import logging
 from collections.abc import Generator
@@ -65,3 +65,18 @@ def migrate_omada_reload_fields(conn: Connection) -> None:
             "trim(encrypted_client_secret) <> '' OR trim(controller_id) <> '' OR "
             "trim(site_name) NOT IN ('', 'Default') OR openapi_mode <> 'auto' OR verify_ssl = 0"
         )
+
+
+def migrate_admin_account_fields(conn: Connection) -> None:
+    """Fence live sessions and redact only legacy sign-in audit rows."""
+    columns = {column["name"] for column in inspect(conn).get_columns("adminuser")}
+    if "session_generation" not in columns:
+        conn.exec_driver_sql(
+            "ALTER TABLE adminuser ADD COLUMN session_generation INTEGER NOT NULL DEFAULT 1"
+        )
+    conn.exec_driver_sql(
+        "UPDATE audit_log SET actor = CASE WHEN outcome = 'failure' THEN 'unknown' "
+        "ELSE actor END, target_id = NULL "
+        "WHERE action = 'admin.login' AND target_type = 'session' "
+        "AND (target_id IS NOT NULL OR (outcome = 'failure' AND actor <> 'unknown'))"
+    )

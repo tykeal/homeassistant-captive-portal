@@ -3,6 +3,9 @@
 
 """Password hashing using argon2 with OWASP parameters."""
 
+import asyncio
+from collections.abc import Callable
+
 # aislop-ignore-next-line ai-slop/hallucinated-import -- provided by argon2-cffi
 from argon2._password_hasher import PasswordHasher
 
@@ -11,6 +14,8 @@ from argon2.exceptions import InvalidHash, VerificationError, VerifyMismatchErro
 
 # aislop-ignore-next-line ai-slop/hallucinated-import -- provided by argon2-cffi
 from argon2.low_level import Type
+
+from captive_portal.security.admin_credential_limits import CredentialWorkers
 
 # OWASP recommended parameters for argon2id
 # m=65536 (64 MiB memory), t=3 iterations, p=4 parallelism
@@ -65,3 +70,21 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
     except (InvalidHash, Exception) as e:
         raise ValueError(f"Invalid password hash format: {e}") from e
+
+
+async def hash_admin_password(workers: CredentialWorkers, password: str) -> str:
+    """Hash a new administrative password under bounded worker admission."""
+    return await workers.run(lambda: hash_password(password))
+
+
+async def verify_admin_password(
+    workers: CredentialWorkers,
+    password: str,
+    password_hash: str,
+    *,
+    on_complete: Callable[[asyncio.Task[bool] | None], None] | None = None,
+) -> bool:
+    """Verify an exact administrative password under bounded worker admission."""
+    return await workers.run(
+        lambda: verify_password(password, password_hash), on_complete=on_complete
+    )

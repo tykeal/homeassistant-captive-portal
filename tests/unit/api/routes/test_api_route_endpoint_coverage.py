@@ -18,7 +18,6 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session
 
 from captive_portal.api.routes import (
-    admin_accounts,
     admin_auth,
     admin_login_ui,
     admin_logout_ui,
@@ -634,7 +633,7 @@ class _SessionStoreRecorder:
         """Initialize the deleted ID list."""
         self.deleted: list[str] = []
 
-    def delete(self, session_id: str) -> None:
+    async def discard(self, session_id: str) -> None:
         """Record the deleted session ID."""
         self.deleted.append(session_id)
 
@@ -728,7 +727,7 @@ def test_dashboard_fallback_sets_csrf_cookie(
 
 
 @pytest.mark.asyncio
-async def test_miscellaneous_route_branches(db_session: Session) -> None:
+async def test_miscellaneous_route_branches() -> None:
     """Miscellaneous route modules cover small remaining branches."""
     detect_request = _plain_request(
         app_state=SimpleNamespace(guest_external_url="https://guest.test")
@@ -765,75 +764,6 @@ async def test_miscellaneous_route_branches(db_session: Session) -> None:
         cast(CSRFProtection, _CSRFPass()),
     )
     assert existing["csrf_token"] == "existing-token"
-
-    current = AdminUser(
-        username="current",
-        password_hash=hash_password("SecureP@ss123"),
-        email="current@example.com",
-        role=AdminRole.ADMIN,
-    )
-    other = AdminUser(
-        username="other",
-        password_hash=hash_password("SecureP@ss123"),
-        email="other@example.com",
-        role=AdminRole.ADMIN,
-    )
-    db_session.add(current)
-    db_session.add(other)
-    db_session.commit()
-    db_session.refresh(current)
-    db_session.refresh(other)
-
-    account_request = _plain_request()
-    with pytest.raises(HTTPException) as invalid_session:
-        admin_accounts.get_current_admin(account_request, db_session)
-    assert invalid_session.value.status_code == 401
-    account_request.state.admin_id = uuid4()
-    with pytest.raises(HTTPException) as stale_session:
-        admin_accounts.get_current_admin(account_request, db_session)
-    assert stale_session.value.detail == "Invalid session"
-
-    with pytest.raises(HTTPException) as update_missing:
-        await admin_accounts.update_admin_account(
-            account_request,
-            uuid4(),
-            admin_accounts.AdminAccountUpdate(email="new@example.com"),
-            current,
-            db_session,
-            cast(CSRFProtection, _CSRFPass()),
-        )
-    assert update_missing.value.status_code == 404
-
-    with pytest.raises(HTTPException) as duplicate_email:
-        await admin_accounts.update_admin_account(
-            account_request,
-            current.id,
-            admin_accounts.AdminAccountUpdate(email="other@example.com"),
-            current,
-            db_session,
-            cast(CSRFProtection, _CSRFPass()),
-        )
-    assert duplicate_email.value.status_code == 409
-
-    updated = await admin_accounts.update_admin_account(
-        account_request,
-        current.id,
-        admin_accounts.AdminAccountUpdate(password="NewSecureP@ss123"),
-        current,
-        db_session,
-        cast(CSRFProtection, _CSRFPass()),
-    )
-    assert updated.username == "current"
-
-    with pytest.raises(HTTPException) as delete_missing:
-        await admin_accounts.delete_admin_account(
-            account_request,
-            uuid4(),
-            current,
-            db_session,
-            cast(CSRFProtection, _CSRFPass()),
-        )
-    assert delete_missing.value.status_code == 404
 
 
 @pytest.mark.asyncio
